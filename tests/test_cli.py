@@ -1,0 +1,61 @@
+"""Every console entry point answers --help without side effects."""
+
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(sys.executable).parent
+
+ENTRY_POINTS = [
+    ("erpmap", "erpmap", ["-m", "erpmap"]),
+    ("erp-fetch", "erp-fetch", ["-m", "erpmap.pipeline.fetch"]),
+    ("erp-join", "erp-join", ["-m", "erpmap.pipeline.join"]),
+    ("erp-curate", "erp-curate", ["-m", "erpmap.pipeline.curate"]),
+    ("erp-validate", "erp-validate", ["-m", "erpmap.pipeline.validate"]),
+    ("erp-pdf-rates", "erp-pdf-rates", ["-m", "erpmap.pipeline.pdf_rates"]),
+    ("generate-erp-icons", "generate-erp-icons", ["-m", "erpmap.icons"]),
+    ("erpmap.browser", None, ["-m", "erpmap.browser"]),
+]
+
+
+def command_for(script_name, module_args):
+    if script_name is not None and (SCRIPTS / script_name).is_file():
+        return [str(SCRIPTS / script_name)]
+    return [sys.executable] + module_args
+
+
+class HelpTests(unittest.TestCase):
+    def test_entry_points_print_help(self):
+        for name, script, module_args in ENTRY_POINTS:
+            with self.subTest(entry_point=name):
+                result = subprocess.run(
+                    command_for(script, module_args) + ["--help"],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("usage", result.stdout.lower())
+
+    def test_mymaps_subcommands_print_help(self):
+        for command in ("inspect", "set-rate", "set-field"):
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    command_for("erpmap", ["-m", "erpmap"]) + [command, "--help"],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("usage", result.stdout.lower())
+
+    def test_browser_phases_print_help(self):
+        for phase in ("inspect", "change", "field"):
+            with self.subTest(phase=phase):
+                result = subprocess.run(
+                    command_for(None, ["-m", "erpmap.browser"]) + [phase, "--help"],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("usage", result.stdout.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,9 +5,9 @@ OpenStreetMap toll_gantry node (independent source, ODbL), then ranks the
 corroborated lines against hand-checked geographic anchors for each rates
 gantry id. Proposals only: nothing is written to the crosswalk here; a human
 approves proposals and fills data/erp/crosswalk.csv (evidence, reviewed_on),
-then tools/erp_join.py consumes it.
+then erp-join consumes it.
 
-    python3 tools/erp_curate.py --sf-dir /tmp/erp-recon/sf/ERPGantry_Sep2026
+    erp-curate --sf-dir /tmp/erp-recon/sf/ERPGantry_Sep2026
 
 Writes data/erp/curation-proposals.csv and prints the top candidates per
 gantry. OSM nodes are fetched once and cached under /tmp for re-runs; the
@@ -23,10 +23,10 @@ import time
 import urllib.parse
 import urllib.request
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import erp_join as J
+from erpmap.paths import REPO_ROOT
+from erpmap.pipeline import join as J
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = str(REPO_ROOT)
 OSM_CACHE = "/tmp/erp-osm-toll-gantry.json"
 OSM_URLS = (
     "https://overpass-api.de/api/interpreter",

@@ -2,19 +2,23 @@
 
 Each icon is a blue-and-white rounded badge with upright "ERP" text and a
 white arrow pointing along one of 16 compass bearings (22.5 degrees apart,
-0 = north/upstream). Run from the repo root:
+0 = north/upstream).
 
-    python3 tools/generate_erp_icons.py
+    generate-erp-icons
 
 Writes assets/erp-icons/erp-arrow-<compass>.png plus manifest.json and a
 contact-sheet.png preview. Deterministic; no network access.
 """
 
+import argparse
 import json
 import math
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+
+from erpmap.paths import REPO_ROOT
 
 SIZE = 128
 SCALE = 4  # supersample factor for smooth edges
@@ -168,8 +172,13 @@ def make_contact_sheet(icons):
     return sheet
 
 
-def main():
-    out_dir = Path(__file__).resolve().parent.parent / "assets" / "erp-icons"
+def main(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--out", default=None,
+                     help="output directory (default: assets/erp-icons in the repo)")
+    args = cli.parse_args(argv)
+
+    out_dir = REPO_ROOT / "assets" / "erp-icons" if args.out is None else Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     icons = []

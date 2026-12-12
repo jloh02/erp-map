@@ -1,13 +1,24 @@
 # ERP Map
 
-ERP Map is a prototype for displaying Singapore's Electronic Road Pricing (ERP) gantries and updating their rate labels. It currently uses Google My Maps to test how rate changes appear on the map.
+ERP Map is a prototype for displaying Singapore's Electronic Road Pricing (ERP) gantries and updating their rate labels. It currently uses Google My Maps to test how rate changes appear on the map, and carries a public LTA/data.gov.sg/OSM data pipeline that turns the published rate table and gantry geometry into curated, deterministic datasets.
+
+## Install
+
+Requires Python 3.11 or newer.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e .
+```
+
+This provides the `erpmap` CLI (also runnable as `python3 -m erpmap`), the pipeline commands (`erp-fetch`, `erp-join`, `erp-curate`, `erp-validate`, `erp-pdf-rates`) and `generate-erp-icons`. Pillow is pinned exactly because the committed icons are only byte-reproducible with the pinned release.
 
 ## My Maps prototype
 
-- `mymaps_runner.py` inspects an editable map and checks or updates one existing `current_rate` field. Use `--browser` with your signed-in Chrome on macOS. `set-rate` previews the change by default and writes it only with `--apply`, then fetches the saved rate.
-- `mymaps-rate.js` is a Chrome DevTools snippet for the My Maps editor. It provides `erpMyMaps.inspect()` to list layers and markers and `erpMyMaps.setRate()` to check the current rate before writing a change.
-- `tools/mymaps-browser-test.py` runs the snippet in signed-in Chrome on macOS using Apple Events. It finds an open editor tab or opens the requested map and requires Chrome's View > Developer > "Allow JavaScript from Apple Events" toggle.
-- `tools/generate_erp_icons.py` writes the directional badge set to `assets/erp-icons/`: a blue-and-white ERP badge with an upright label and an arrow for each of 16 compass bearings. Rerun it to change the design; `manifest.json` maps each file to its bearing.
+- `erpmap` inspects an editable map and checks or updates one existing `current_rate` field (or the description field). Use `--browser` with your signed-in Chrome on macOS. `set-rate` previews the change by default and writes it only with `--apply`, then fetches the saved rate.
+- `python3 -m erpmap.browser` is the Apple Events transport underneath `--browser`: it finds an open editor tab or opens the requested map, injects the snippet and runs one phase (`inspect` / `change` / `field`). It requires Chrome's View > Developer > "Allow JavaScript from Apple Events" toggle.
+- `src/erpmap/web/rate.js` is a Chrome DevTools snippet for the My Maps editor. It provides `erpMyMaps.inspect()` to list layers and markers and `erpMyMaps.setRate()` to check the current rate before writing a change.
+- `generate-erp-icons` writes the directional badge set to `assets/erp-icons/`: a blue-and-white ERP badge with an upright label and an arrow for each of 16 compass bearings. Rerun it to change the design; `manifest.json` maps each file to its bearing.
 
 Use a map you have permission to edit. Keep account and session data, private map and device identifiers, and measurement artifacts local. The My Maps tools depend on the editor's internal format and may need updates if it changes.
 
@@ -16,16 +27,79 @@ Use a map you have permission to edit. Keep account and session data, private ma
 Sign in to Google Chrome with an account that can edit the map. Open the map in its editor and enable Chrome's **View > Developer > Allow JavaScript from Apple Events**. If macOS asks for Automation access, allow your terminal app to control Chrome.
 
 ```sh
-python3 mymaps_runner.py --browser inspect MAP_ID
-python3 mymaps_runner.py --browser set-rate MAP_ID \
+erpmap --browser inspect MAP_ID
+erpmap --browser set-rate MAP_ID \
   --layer LAYER_ID --marker MARKER_ID --from '$2' --to '$3'
 ```
 
-Use the map ID from the editor URL and get the layer and marker IDs from `inspect`. Add `--apply` to the `set-rate` command to save the rate. The runner uses Apple Events to execute the snippet in the editor tab. Chrome handles the authenticated requests.
+Use the map ID from the editor URL and get the layer and marker IDs from `inspect`. Add `--apply` to the `set-rate` command to save the rate. The runner uses Apple Events to execute the snippet in the editor tab. Chrome handles the authenticated requests. The transport can also be driven directly:
+
+```sh
+python3 -m erpmap.browser inspect --map-id MAP_ID
+python3 -m erpmap.browser change --map-id MAP_ID \
+  --layer LAYER_ID --marker MARKER_ID --from '$0' --to '$2'
+```
 
 ### Session limits
 
 The legacy `--cookies` option accepts a private Netscape cookie jar. In local testing, the editor rejected copied session cookies over `urllib`, `curl`, and `curl_cffi` with Chrome impersonation. A dedicated Chrome profile reopened via Playwright and stock Chrome CDP landed on Google sign-in in both headed and headless mode. The test did not establish why the dedicated browser lost access. Chrome 136 and later restrict remote debugging of the default Chrome profile. [Chrome remote debugging documentation](https://developer.chrome.com/blog/remote-debugging-port)
+
+## Public data pipeline
+
+The pipeline reads public LTA DataMall datasets, the data.gov.sg mirror and OpenStreetMap, and writes curated outputs to `data/erp/`. All steps are standard-library-only and deterministic: same pinned inputs produce byte-identical outputs.
+
+```sh
+# Verify or fetch pinned source artefacts (ledger: data/erp/fetch-ledger.jsonl)
+erp-fetch --mode check
+erp-fetch --mode fetch --promote      # accept new hashes explicitly
+erp-fetch --mode offline              # verify cached copies only
+
+# Parse the LTA 1PCU rate PDF into per-gantry schedules
+erp-pdf-rates --out data/erp/gantry-rates-2026-11-23.json
+
+# Join the rates spine onto gantry geometry (rules: docs/erp-join-rules.md)
+erp-join --fetch
+erp-curate --sf-dir /path/to/ERPGantry_Sep2026
+
+# Re-run the join in a scratch dir and compare against the previous report
+erp-validate
+```
+
+Fetched artefacts and validation reports are cached under `cache/` (regenerable, gitignored). Match rules live in [docs/erp-join-rules.md](docs/erp-join-rules.md); the rates spine expires with the gantries on 1 Jan 2027 (ERP 2 / GNSS).
+
+## Tests
+
+Standard-library `unittest` only, no extra dependencies; run from the repo root with the editable install active:
+
+```sh
+.venv/bin/python -m unittest discover -s tests
+```
+
+The suite checks that every module imports and compiles, the example KML parses, path constants resolve, icon generation is deterministic and reproduces the committed `assets/erp-icons/` byte-for-byte, and every entry point answers `--help`.
+
+## Repo layout
+
+```
+src/erpmap/            Python package (installed by pip install -e .)
+  cli.py               erpmap CLI: subcommands, flags, JSON output
+  client.py            My Maps editor client: session, parsing, writes
+  browser.py           Apple Events transport (python3 -m erpmap.browser)
+  web/rate.js          browser snippet for the My Maps editor
+  icons.py             generate-erp-icons: directional badge set
+  paths.py             repo-root resolution for repo-local data paths
+  pipeline/            public-data pipeline: fetch, pdf_rates, join,
+                       curate, curation_candidates, validate
+tests/                 stdlib unittest smoke suite
+docs/                  design notes and join rules
+examples/              example KML
+data/erp/              published public-data outputs (CSV/JSON/ledger)
+assets/erp-icons/      generated icons + manifest.json
+cache/                 local pipeline scratch (gitignored, regenerable)
+```
+
+## Privacy
+
+This repository is public. Local-only material never belongs here: working notes (`notes/`), app-analysis and reverse-engineering artifacts, raw observation data, and anything derived from signed-in Google sessions are kept out of the repo and covered by `.gitignore`. Never commit map IDs, account or session material, device identifiers, or private absolute paths. The pipeline tools touch no live My Maps map and store no credentials.
 
 ## Planned app
 

@@ -5,9 +5,9 @@ touching the curated crosswalk or the published outputs.
 Checks: scratch join succeeds; status counts equal the previous report;
 spine total invariant; no shapefile record attached to two matched gantries;
 curated crosswalk byte-identical before/after; shapefile file hashes equal the
-previous report's provenance. Writes ttl-obs/validate-<ts>.md and exits 0/1.
+previous report's provenance. Writes cache/validate-<ts>.md and exits 0/1.
 
-    python3 tools/erp_validate.py
+    erp-validate
 """
 
 import argparse
@@ -21,7 +21,9 @@ import sys
 import tempfile
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from erpmap.paths import REPO_ROOT
+
+REPO = str(REPO_ROOT)
 STATUSES = ("matched", "ambiguous", "unplaced", "crosswalked", "archive")
 
 
@@ -61,21 +63,21 @@ def main(argv=None):
     ap.add_argument("--prev-report", default=os.path.join(REPO, "notes/erp-join-report.md"))
     args = ap.parse_args(argv)
 
-    cache_sf = os.path.join(REPO, "ttl-obs/fetch-cache/extracted-sf/ERPGantry_Sep2026")
-    cache_mirror = os.path.join(REPO, "ttl-obs/fetch-cache/mirror.json")
+    cache_sf = os.path.join(REPO, "cache/fetch-cache/extracted-sf/ERPGantry_Sep2026")
+    cache_mirror = os.path.join(REPO, "cache/fetch-cache/mirror.json")
     if args.sf_dir is None:
         if os.path.isdir(cache_sf):
             args.sf_dir = cache_sf
         else:
             print("volatile /tmp defaults are forbidden; pass --sf-dir or populate "
-                  "ttl-obs/fetch-cache/extracted-sf", file=sys.stderr)
+                  "cache/fetch-cache/extracted-sf", file=sys.stderr)
             return 3
     if args.mirror is None:
         if os.path.exists(cache_mirror):
             args.mirror = cache_mirror
         else:
             print("volatile /tmp defaults are forbidden; pass --mirror or populate "
-                  "ttl-obs/fetch-cache/mirror.json", file=sys.stderr)
+                  "cache/fetch-cache/mirror.json", file=sys.stderr)
             return 3
 
     reasons = []
@@ -97,7 +99,7 @@ def main(argv=None):
                 reasons.append(f"shapefile drift: {name} hash {got[:12]} != report {want[:12]}")
 
         proc = subprocess.run(
-            [sys.executable, os.path.join(REPO, "tools/erp_join.py"),
+            [sys.executable, "-m", "erpmap.pipeline.join",
              "--rates", os.path.join(scratch, "rates.json"),
              "--sf-dir", scratch,
              "--mirror", os.path.join(scratch, "mirror.json"),
@@ -148,7 +150,7 @@ def main(argv=None):
 
         verdict = "PASS" if not reasons else "FAIL"
         ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        out = os.path.join(REPO, "ttl-obs", f"validate-{ts}.md")
+        out = os.path.join(REPO, "cache", f"validate-{ts}.md")
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out, "w", encoding="utf-8") as fh:
             fh.write(f"# Validate run {ts}\n\nVerdict: **{verdict}**\n\n")

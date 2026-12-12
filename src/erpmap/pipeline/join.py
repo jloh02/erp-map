@@ -7,7 +7,7 @@ row. Geometry lines with no spine match are ``archive`` (historical /
 decommissioned, not published as presence). Unmatched rows are reported, never
 guessed.
 
-Match rules (deterministic, in order - see notes/erp-join-rules.md):
+Match rules (deterministic, in order - see docs/erp-join-rules.md):
 
   1. Spine -> mirror by ``GNTRY_NUM`` equality. Duplicate numbers across mirror
      features mark the id ``ambiguous`` and send it to the crosswalk.
@@ -703,12 +703,12 @@ def _report_md(join, provenance, counts, seed_ids, mirror_stats) -> str:
     L.append("")
     L.append("```sh")
     L.append("# Deterministic; re-run after any geometry-hash change and act on `stale` flags.")
-    L.append("python3 tools/erp_join.py "
+    L.append("erp-join "
              f"--rates data/erp/gantry-rates-2026-11-23.json "
              f"--sf-dir /tmp/erp-recon/sf/ERPGantry_Sep2026 "
              f"--mirror /tmp/erp-recon/LTAGantryGEOJSON.geojson")
     L.append("# or fetch + verify pins over the network (sha256 checked):")
-    L.append("python3 tools/erp_join.py --fetch")
+    L.append("erp-join --fetch")
     L.append("```")
     L.append("")
     L.append("## Notes / curation")
@@ -809,7 +809,7 @@ def main(argv=None):
         "dataset": "LTA ERP Rates (1PCU base-rate table)",
         "source_of_truth": "rates = spine (left join); geometry from ERP Gantry shapefile",
         "effective_date": EFFECTIVE_DATE,
-        "match_rules": "notes/erp-join-rules.md rules 1-4 (threshold {t} m, tie window {w} m)".format(
+        "match_rules": "docs/erp-join-rules.md rules 1-4 (threshold {t} m, tie window {w} m)".format(
             t=MATCH_THRESHOLD_M, w=TIE_WINDOW_M),
         "sort_keys": "spine rows by gantry_id (numeric); archive by shapefile record number",
         "pin": provenance,

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "erpmap"
+version = "0.1.0"
+description = "ERP Map: Google My Maps rate-label prototype and public LTA/data.gov.sg/OSM ERP data pipeline"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    # Pinned exactly: the committed assets/erp-icons PNGs are only
+    # byte-reproducible with this Pillow release (rasterizer/encoder drift
+    # between versions changes rendering slightly).
+    "Pillow==13.0.0",
+]
+
+[project.scripts]
+erpmap = "erpmap.cli:main"
+erp-fetch = "erpmap.pipeline.fetch:main"
+erp-join = "erpmap.pipeline.join:main"
+erp-curate = "erpmap.pipeline.curate:main"
+erp-validate = "erpmap.pipeline.validate:main"
+erp-pdf-rates = "erpmap.pipeline.pdf_rates:main"
+generate-erp-icons = "erpmap.icons:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"erpmap.web" = ["*.js"]
