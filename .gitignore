@@ -1,29 +1,31 @@
-# Public files are explicitly listed. Review each new path before adding it.
-*
-!/.gitignore
-!/README.md
-!/mymaps-rate.js
-!/mymaps_runner.py
+# OS junk
+.DS_Store
 
-!/docs/
-!/docs/directional-gantries.md
-!/examples/
-!/examples/directional-gantry.kml
-!/tools/
-!/tools/generate_erp_icons.py
-!/tools/mymaps-browser-test.py
-!/tools/erp_pdf_rates.py
-!/tools/erp_curate.py
-!/tools/erp_join.py
-!/tools/erp_fetch.py
-!/tools/erp_validate.py
-!/tools/erp_curation_candidates.py
-!/data/
-!/data/erp/
-!/data/erp/*.json
-!/data/erp/*.csv
-!/data/erp/fetch-ledger.jsonl
-!/assets/
-!/assets/erp-icons/
-!/assets/erp-icons/*.png
-!/assets/erp-icons/manifest.json
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# Editors
+.vscode/
+.idea/
+
+# Local pipeline scratch: fetched-artefact cache and validation reports.
+# Regenerable locally; never committed.
+/cache/
+
+# Local-only material: never commit these. They exist only in the
+# maintainer's main checkout (reverse-engineering artifacts, decompiled
+# resources, app/session analysis notes, raw observation data) and must
+# stay out of this public repository.
+/maps-apks/
+/maps-decompiled-code/
+/maps-decompiled-res/
+/maps-decompiled-en-res/
+/notes/
+/ttl-obs/
