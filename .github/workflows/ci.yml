@@ -1,0 +1,166 @@
+# CI for ERP Map.
+#
+# Runs on every pull request targeting dev and on every push to dev:
+# - test: the full stdlib unittest suite.
+# - preview: a deterministic, offline preview bundle of the example KML
+#   (SVG render + KML validation report + icon contact sheet + SHA-256
+#   manifest), uploaded as the per-PR "erp-preview" artifact.
+#
+# Action versions: pinned to current major tags (checkout@v7,
+# setup-python@v7, upload-artifact@v7). Majors pick up patch and security
+# fixes automatically while a major bump stays a deliberate, reviewable
+# edit; no floating `latest` tags and no opaque SHA pins are used.
+#
+# Runner OS: macOS. icons.py renders with the macOS system font
+# (/System/Library/Fonts/Supplemental/Arial Bold.ttf) and the committed
+# assets/erp-icons PNGs are byte-reproducible only with that font plus the
+# pinned Pillow release. Linux runners lack the font and fail the icon
+# tests outright.
+name: CI
+
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+
+# One run per ref; newer pushes cancel superseded runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (unittest suite)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Run unittest suite
+        run: python -m unittest discover -s tests -v
+
+  preview:
+    name: Deterministic preview bundle
+    runs-on: macos-latest
+    timeout-minutes: 15
+    # contents: read for the checkout; actions: write so the artifact
+    # upload can never be blocked by a restricted-token default.
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Generate preview bundle
+        run: python -m erpmap.preview --out preview-bundle
+      # Informational gate for the job summary: the Tests job already
+      # enforces icon determinism as part of the suite, so this only
+      # reports the result and never blocks the preview artifact.
+      - name: Icon determinism gate
+        id: icon-gate
+        run: |
+          if python -m unittest discover -s tests -p 'test_icons.py'; then
+            echo "result=pass" >> "$GITHUB_OUTPUT"
+            echo "detail=regenerated icons are byte-identical across two runs and against the committed assets" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=fail" >> "$GITHUB_OUTPUT"
+            echo "detail=regenerated icons differ between runs or from the committed assets; see the log above" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload preview bundle
+        uses: actions/upload-artifact@v7
+        with:
+          # Artifact names are unique per run, so a fixed name is safe
+          # across runs; overwrite: true makes re-runs idempotent.
+          name: erp-preview
+          path: preview-bundle
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+      - name: Write job summary
+        env:
+          ICON_GATE_RESULT: ${{ steps.icon-gate.outputs.result }}
+          ICON_GATE_DETAIL: ${{ steps.icon-gate.outputs.detail }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          bundle = Path("preview-bundle")
+          manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+          report = json.loads(
+              (bundle / "kml-validation-report.json").read_text(encoding="utf-8")
+          )
+          gate_result = os.environ.get("ICON_GATE_RESULT") or "unknown"
+          gate_detail = os.environ.get("ICON_GATE_DETAIL") or ""
+
+          counts = ", ".join(
+              f"{name}: {count}"
+              for name, count in report["geometry_type_counts"].items()
+          )
+          rings = report["polygon_ring_closure"]
+          closed = sum(1 for ring in rings if ring["closed"])
+          style = report["style_urls"]
+
+          lines = [
+              "## ERP preview bundle",
+              "",
+              f"Deterministic offline preview generated from `{manifest['source_kml']}` "
+              "by `python -m erpmap.preview`. Download the **erp-preview** artifact "
+              "from this run and open `directional-gantry.svg` in any browser.",
+              "",
+              "### Bundle contents",
+              "",
+              "| File | Bytes | SHA-256 |",
+              "| --- | ---: | --- |",
+          ]
+          for entry in manifest["files"]:
+              lines.append(
+                  f"| `{entry['path']}` | {entry['bytes']} | `{entry['sha256']}` |"
+              )
+          lines += [
+              "",
+              "### KML validation",
+              "",
+              f"- Features: {report['feature_count']} ({counts})",
+              f"- Polygon rings closed: {closed}/{len(rings)}",
+              f"- styleUrl references: {len(style['referenced'])} referenced, "
+              f"{len(style['unresolved'])} unresolved",
+              f"- Result: {'OK' if report['ok'] else 'FAILED'}",
+              "",
+              "### Icon determinism gate",
+              "",
+          ]
+          if gate_result == "pass":
+              lines.append(
+                  "- PASS - regenerated icons are byte-identical across two runs "
+                  "and against the committed `assets/erp-icons/`."
+              )
+          elif gate_result == "fail":
+              lines.append(
+                  "- FAIL (non-blocking; the Tests job enforces this) - " + gate_detail
+              )
+              print(
+                  "::warning::Icon determinism gate failed on this runner: "
+                  + gate_detail
+              )
+          else:
+              lines.append(f"- {gate_result} - " + gate_detail)
+
+          summary = "\n".join(lines) + "\n"
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write(summary)
+          PY
