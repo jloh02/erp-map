@@ -15,6 +15,10 @@ dist/
 .vscode/
 .idea/
 
+# Node tooling: package.json pins ESLint for src/erpmap/web/rate.js only.
+# There is no JS build system; node_modules is a dev-tool artifact.
+/node_modules/
+
 # Local pipeline scratch: fetched-artefact cache and validation reports.
 # Regenerable locally; never committed.
 /cache/
