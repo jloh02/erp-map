@@ -7,8 +7,8 @@ the new hash in data/erp/source-pins.json with a timestamp (explicit only).
 Recoverable failures (network, 5xx, rate limits) retry with backoff and exit 2;
 broken sources (HTML error pages, hash mismatch in fetch mode) exit 3.
 
-    python3 tools/erp_fetch.py --mode check
-    python3 tools/erp_fetch.py --mode fetch --promote
+    erp-fetch --mode check
+    erp-fetch --mode fetch --promote
 """
 
 import argparse
@@ -21,10 +21,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from erpmap.paths import REPO_ROOT
+
+REPO = str(REPO_ROOT)
 PINS_PATH = os.path.join(REPO, "data/erp/source-pins.json")
 LEDGER_PATH = os.path.join(REPO, "data/erp/fetch-ledger.jsonl")
-CACHE_DIR = os.path.join(REPO, "ttl-obs/fetch-cache")
+CACHE_DIR = os.path.join(REPO, "cache/fetch-cache")
 RETRIES = 3
 BACKOFF = (2, 5, 10)
 

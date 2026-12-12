@@ -1,13 +1,13 @@
-"""Drive the mymaps-rate.js browser snippet through the signed-in Chrome tab.
+"""Drive the erpmap.web.rate browser snippet through the signed-in Chrome tab.
 
 Finds the open Google My Maps editor tab for a map id, injects the snippet
-from this repo, and runs one phase against it. Requires Chrome's
+from this package, and runs one phase against it. Requires Chrome's
 View > Developer > "Allow JavaScript from Apple Events" toggle.
 
-Examples (from the repo root):
+Examples:
 
-    python3 tools/mymaps-browser-test.py inspect --map-id MID
-    python3 tools/mymaps-browser-test.py change --map-id MID \
+    python3 -m erpmap.browser inspect --map-id MID
+    python3 -m erpmap.browser change --map-id MID \
         --layer LAYER --marker MARKER --from '$0' --to '$2'
 
 The change phase writes once and reads the value back; run it again with
@@ -24,8 +24,7 @@ from pathlib import Path
 from uuid import uuid4
 
 
-REPO = Path(__file__).resolve().parent.parent
-SNIPPET_PATH = REPO / "mymaps-rate.js"
+SNIPPET_PATH = Path(__file__).resolve().parent / "web" / "rate.js"
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]+")
 RATE = re.compile(r"\$(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?")
 POLL_SECONDS = 60
