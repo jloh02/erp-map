@@ -6,11 +6,7 @@ from pathlib import Path
 
 from erpmap import icons, paths
 
-ASSET_NAMES = sorted(
-    entry.name
-    for entry in (paths.REPO_ROOT / "assets" / "erp-icons").iterdir()
-    if entry.is_file()
-)
+ASSET_NAMES = sorted(entry.name for entry in (paths.REPO_ROOT / "assets" / "erp-icons").iterdir() if entry.is_file())
 
 
 class IconDeterminismTests(unittest.TestCase):

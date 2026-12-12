@@ -17,9 +17,11 @@ Sources (all public LTA / DataMall):
 Licensing: use of LTA's datasets on DataMall constitutes acceptance of LTA's Terms
 of Use. The static tables are free for public / third-party use under those terms.
 """
+
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -32,10 +34,7 @@ from collections import defaultdict
 # Provenance
 # --------------------------------------------------------------------------- #
 DATASET_NAME = "LTA ERP Rates (1PCU base-rate table)"
-ZIP_URL = (
-    "https://datamall.lta.gov.sg/content/dam/datamall/datasets/"
-    "Facts_Figures/Traffic_and_Trips/ERP%20Rates.zip"
-)
+ZIP_URL = "https://datamall.lta.gov.sg/content/dam/datamall/datasets/Facts_Figures/Traffic_and_Trips/ERP%20Rates.zip"
 ZIP_SHA256 = "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"
 PDF_NAME_IN_ZIP = "1PCU_ERP_Rates_Report.pdf"
 PDF_SHA256 = "a7b8bb19b5d272e0554a9eb88097742a66bd3390ba46421a1bff10ff65497312"
@@ -100,10 +99,7 @@ class PDFText:
         return self.objs.get(int(m.group(1)), b"")
 
     def _pages(self):
-        return [
-            n for n in self.objs
-            if b"/MediaBox" in self.objs.get(n, b"") and b"/Kids" not in self.objs.get(n, b"")
-        ]
+        return [n for n in self.objs if b"/MediaBox" in self.objs.get(n, b"") and b"/Kids" not in self.objs.get(n, b"")]
 
     def _streams(self, page_obj: bytes):
         cont = _CONTENT_RE.search(page_obj)
@@ -135,7 +131,7 @@ class PDFText:
     def _tokenize(dec: bytes):
         toks, i, n = [], 0, len(dec)
         while i < n:
-            c = dec[i:i + 1]
+            c = dec[i : i + 1]
             if c.isspace():
                 i += 1
                 continue
@@ -147,7 +143,7 @@ class PDFText:
                 open_ch, close_ch = c, b")" if c == b"(" else b"]"
                 depth, j = 1, i + 1
                 while j < n and depth:
-                    ch = dec[j:j + 1]
+                    ch = dec[j : j + 1]
                     if ch == b"\\":
                         j += 2
                         continue
@@ -161,12 +157,10 @@ class PDFText:
                 continue
             if c.isdigit() or c in b"+-.":
                 j = i
-                while j < n and (dec[j:j + 1].isdigit() or dec[j:j + 1] in b"+-."):
+                while j < n and (dec[j : j + 1].isdigit() or dec[j : j + 1] in b"+-."):
                     j += 1
-                try:
+                with contextlib.suppress(ValueError):
                     toks.append(("num", float(dec[i:j].decode("latin1"))))
-                except ValueError:
-                    pass
                 i = j
                 continue
             m = _OP_RE.match(dec[i:])
@@ -215,20 +209,16 @@ class PDFText:
                             tm = tuple(v)
                     elif val in ("Tf", "Ts", "T*", '"', "'"):
                         pass
-                    elif val == "Tj":
-                        if k >= 1 and toks[k - 1][0] == "arr":
-                            text = _arr_text(toks[k - 1][1])
-                            out.append((pn, tm[4], tm[5], text))
-                    elif val == "TJ":
-                        if k >= 1 and toks[k - 1][0] == "arr":
-                            text = _arr_text(toks[k - 1][1])
-                            out.append((pn, tm[4], tm[5], text))
+                    elif val in ("Tj", "TJ") and k >= 1 and toks[k - 1][0] == "arr":
+                        text = _arr_text(toks[k - 1][1])
+                        out.append((pn, tm[4], tm[5], text))
                     k += 1
         return out
 
 
 def _zlib_decompress(body: bytes) -> bytes:
     import zlib
+
     return zlib.decompress(body)
 
 
@@ -242,9 +232,25 @@ _REFER_RE = re.compile(r"^Refer\s+to\s+(\d+)$", re.I)
 
 # Words to drop from wrapped location-text reconstruction.
 _STOP = {
-    "gantry", "no", "refer", "to", "weekdays", "saturdays", "time", "ave",
-    "southbound", "northbound", "road", "and", "before", "after", "into",
-    "tunnel", "exit", "bound", "slip",
+    "gantry",
+    "no",
+    "refer",
+    "to",
+    "weekdays",
+    "saturdays",
+    "time",
+    "ave",
+    "southbound",
+    "northbound",
+    "road",
+    "and",
+    "before",
+    "after",
+    "into",
+    "tunnel",
+    "exit",
+    "bound",
+    "slip",
 }
 
 
@@ -288,8 +294,7 @@ def _slots_from_table(page_pts, table_pages):
     if not grow:
         return None
 
-    centers = [(round(x), t) for x, t in grow[1]
-               if _NUMSET_RE.match(t) or _REFER_RE.match(t)]
+    centers = [(round(x), t) for x, t in grow[1] if _NUMSET_RE.match(t) or _REFER_RE.match(t)]
     if not centers:
         return None
 
@@ -318,20 +323,23 @@ def _slots_from_table(page_pts, table_pages):
         for slot in sorted(slot_rates, key=lambda s: _slot_key_min(s.split(" - ")[0])):
             rate = slot_rates[slot].get(cx)
             start, end = slot.split(" - ")
-            schedule.append({
-                "slot": slot,
-                "start": start,
-                "end": end,
-                "base_rate": rate if rate is not None else 0.0,
-            })
-        cols.append({
-            "center_x": cx,
-            "header": header,
-            "ref_table": ref,
-            "gantry_numbers": [int(g) for g in number_match.group(0).split(",")]
-            if number_match else None,
-            "schedule": schedule,
-        })
+            schedule.append(
+                {
+                    "slot": slot,
+                    "start": start,
+                    "end": end,
+                    "base_rate": rate if rate is not None else 0.0,
+                }
+            )
+        cols.append(
+            {
+                "center_x": cx,
+                "header": header,
+                "ref_table": ref,
+                "gantry_numbers": [int(g) for g in number_match.group(0).split(",")] if number_match else None,
+                "schedule": schedule,
+            }
+        )
     return cols
 
 
@@ -368,7 +376,7 @@ def _parse_refer_and_factors(page_pts):
     rows = _cluster_rows(page_pts.get(4, []))
 
     factors = {}
-    refer = {}                 # "Refer #N" -> {gantry(int): location(str)}
+    refer = {}  # "Refer #N" -> {gantry(int): location(str)}
     current_refer = None
 
     label_factor = {
@@ -481,7 +489,7 @@ def build_rates(pdf_bytes):
         raise RuntimeError("no rate tables reconstructed from PDF")
 
     refer_locations = {}
-    for section, table in refer.items():
+    for _, table in refer.items():
         for gno, loc in table.items():
             refer_locations[gno] = loc
 
@@ -554,9 +562,8 @@ def fetch_pdf(cache_dir):
     if not os.path.exists(pdf_path):
         if not os.path.exists(zip_path):
             _download(ZIP_URL, zip_path)
-        with zipfile.ZipFile(zip_path) as zf:
-            with zf.open(PDF_NAME_IN_ZIP) as src, open(pdf_path, "wb") as dst:
-                dst.write(src.read())
+        with zipfile.ZipFile(zip_path) as zf, zf.open(PDF_NAME_IN_ZIP) as src, open(pdf_path, "wb") as dst:
+            dst.write(src.read())
     with open(pdf_path, "rb") as fh:
         return fh.read()
 
@@ -582,19 +589,18 @@ def main(argv=None):
 
     if args.csv:
         import csv
+
         rows = []
         for gno in sorted(rates["gantries"], key=int):
             g = rates["gantries"][gno]
             for s in g["schedule"]:
                 rows.append(
-                    [gno, g["table"], g["location"], g["day_type"],
-                     s["slot"], s["start"], s["end"], s["base_rate"]]
+                    [gno, g["table"], g["location"], g["day_type"], s["slot"], s["start"], s["end"], s["base_rate"]]
                 )
         os.makedirs(os.path.dirname(os.path.abspath(args.csv)), exist_ok=True)
         with open(args.csv, "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
-            w.writerow(["gantry_id", "table", "location", "day_type",
-                        "slot", "start", "end", "base_rate"])
+            w.writerow(["gantry_id", "table", "location", "day_type", "slot", "start", "end", "base_rate"])
             w.writerows(rows)
         print(f"wrote {args.csv}  rows={len(rows)}")
         return

@@ -13,7 +13,6 @@ contact-sheet.png preview. Deterministic; no network access.
 import argparse
 import json
 import math
-import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -46,10 +45,22 @@ DIRECTIONS = [
 ]
 
 LABELS = {
-    "n": "N", "nne": "NNE", "ne": "NE", "ene": "ENE",
-    "e": "E", "ese": "ESE", "se": "SE", "sse": "SSE",
-    "s": "S", "ssw": "SSW", "sw": "SW", "wsw": "WSW",
-    "w": "W", "wnw": "WNW", "nw": "NW", "nnw": "NNW",
+    "n": "N",
+    "nne": "NNE",
+    "ne": "NE",
+    "ene": "ENE",
+    "e": "E",
+    "ese": "ESE",
+    "se": "SE",
+    "sse": "SSE",
+    "s": "S",
+    "ssw": "SSW",
+    "sw": "SW",
+    "wsw": "WSW",
+    "w": "W",
+    "wnw": "WNW",
+    "nw": "NW",
+    "nnw": "NNW",
 }
 
 
@@ -68,13 +79,13 @@ def arrow_points(bearing_deg, center, scale):
         )
 
     return [
-        along(28, 0),     # tip
-        along(9, 14),     # head base, right
-        along(9, 5),      # shaft shoulder, right
-        along(-24, 5),    # tail, right
-        along(-24, -5),   # tail, left
-        along(9, -5),     # shaft shoulder, left
-        along(9, -14),    # head base, left
+        along(28, 0),  # tip
+        along(9, 14),  # head base, right
+        along(9, 5),  # shaft shoulder, right
+        along(-24, 5),  # tail, right
+        along(-24, -5),  # tail, left
+        along(9, -5),  # shaft shoulder, left
+        along(9, -14),  # head base, left
     ]
 
 
@@ -124,7 +135,7 @@ def make_sign_plate():
     total = int(sum(widths)) + spacing * (len("ERP") - 1)
     cursor = (w - total) // 2
     letter_ends = []
-    for ch, width in zip("ERP", widths):
+    for ch, width in zip("ERP", widths, strict=True):
         gdraw.text((cursor, h // 2), ch, font=font, fill=WHITE, anchor="lm")
         cursor += width + spacing
         letter_ends.append(cursor - spacing)
@@ -145,9 +156,7 @@ def make_sign_plate():
     if bbox:
         # Stretch the wordmark to the reference proportions: ~86% of the plate
         # wide, ~62% tall, centred.
-        stretched = glyphs.crop(bbox).resize(
-            (int(w * 0.82), int(h * 0.60)), Image.LANCZOS
-        )
+        stretched = glyphs.crop(bbox).resize((int(w * 0.82), int(h * 0.60)), Image.LANCZOS)
         plate.paste(
             stretched,
             ((w - stretched.width) // 2, (h - stretched.height) // 2),
@@ -167,15 +176,13 @@ def make_contact_sheet(icons):
         sheet.paste(icon, (x + (cell - SIZE) // 2, y + (cell - SIZE) // 2 - 12), icon)
         draw = ImageDraw.Draw(sheet)
         caption = f"{LABELS[compass]} {bearing:g}\u00b0"
-        draw.text((x + cell // 2, y + cell - 26), caption, font=label_font,
-                  fill=(60, 60, 60), anchor="mm")
+        draw.text((x + cell // 2, y + cell - 26), caption, font=label_font, fill=(60, 60, 60), anchor="mm")
     return sheet
 
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--out", default=None,
-                     help="output directory (default: assets/erp-icons in the repo)")
+    cli.add_argument("--out", default=None, help="output directory (default: assets/erp-icons in the repo)")
     args = cli.parse_args(argv)
 
     out_dir = REPO_ROOT / "assets" / "erp-icons" if args.out is None else Path(args.out)
@@ -188,12 +195,14 @@ def main(argv=None):
         name = f"erp-arrow-{compass}.png"
         icon.save(out_dir / name)
         icons.append((bearing, compass, icon))
-        manifest.append({
-            "file": f"assets/erp-icons/{name}",
-            "compass": LABELS[compass],
-            "bearing_degrees": bearing,
-            "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map.",
-        })
+        manifest.append(
+            {
+                "file": f"assets/erp-icons/{name}",
+                "compass": LABELS[compass],
+                "bearing_degrees": bearing,
+                "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map.",
+            }
+        )
 
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     make_contact_sheet(icons).save(out_dir / "contact-sheet.png")

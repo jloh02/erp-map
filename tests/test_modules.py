@@ -32,9 +32,7 @@ class ModuleImportTests(unittest.TestCase):
     def test_all_package_sources_compile(self):
         import compileall
 
-        ok = compileall.compile_dir(
-            str(paths.REPO_ROOT / "src" / "erpmap"), quiet=2, force=True
-        )
+        ok = compileall.compile_dir(str(paths.REPO_ROOT / "src" / "erpmap"), quiet=2, force=True)
         self.assertTrue(ok, "compileall reported failures under src/erpmap")
 
 
@@ -79,10 +77,7 @@ class KmlTests(unittest.TestCase):
         tree = ET.parse(paths.REPO_ROOT / "examples" / "directional-gantry.kml")
         root = tree.getroot()
         self.assertTrue(root.tag.lower().endswith("}kml"), root.tag)
-        placemarks = [
-            node for node in root.iter()
-            if node.tag.lower().endswith("placemark")
-        ]
+        placemarks = [node for node in root.iter() if node.tag.lower().endswith("placemark")]
         self.assertGreater(len(placemarks), 0, "no Placemark elements found")
 
 

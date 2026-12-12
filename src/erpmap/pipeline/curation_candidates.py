@@ -1,17 +1,23 @@
-import csv, json, math, sys, collections
+import collections
+import csv
+import json
+import math
 
 from erpmap.pipeline import join as J
 
 
 def main():
-    records, _ = J._parse_shapefile('/tmp/erp-recon/sf/ERPGantry_Sep2026')
+    records, _ = J._parse_shapefile("/tmp/erp-recon/sf/ERPGantry_Sep2026")
     by_rec = {r[0]: (r[1], r[2]) for r in records}
-    joined = list(csv.DictReader(open('data/erp/gantry-joined-2026-11-23.csv')))
-    rates = json.load(open('data/erp/gantry-rates-2026-11-23.json'))['gantries']
-    anchors = {int(r['gantry_id']): (float(r['lon']), float(r['lat']))
-               for r in csv.DictReader(open('data/erp/curation-anchors.csv'))}
-    osm = json.load(open('/tmp/erp-osm-toll-gantry.json'))['nodes']
-    TOKENS = ['CTE', 'PIE', 'AYE', 'ECP', 'KPE', 'BKE']
+    with open("data/erp/gantry-joined-2026-11-23.csv") as fh:
+        joined = list(csv.DictReader(fh))
+    with open("data/erp/gantry-rates-2026-11-23.json") as fh:
+        rates = json.load(fh)["gantries"]
+    with open("data/erp/curation-anchors.csv") as fh:
+        anchors = {int(r["gantry_id"]): (float(r["lon"]), float(r["lat"])) for r in csv.DictReader(fh)}
+    with open("/tmp/erp-osm-toll-gantry.json") as fh:
+        osm = json.load(fh)["nodes"]
+    TOKENS = ["CTE", "PIE", "AYE", "ECP", "KPE", "BKE"]
 
     def mid(line):
         n = len(line)
@@ -26,18 +32,19 @@ def main():
 
     tok = collections.defaultdict(set)
     for row in joined:
-        if row['status'] != 'matched' or not row['shp_record']:
+        if row["status"] != "matched" or not row["shp_record"]:
             continue
-        rd = (by_rec[int(row['shp_record'])][1].get('RD_CD') or '').strip()
-        name = row['location'].upper()
+        rd = (by_rec[int(row["shp_record"])][1].get("RD_CD") or "").strip()
+        name = row["location"].upper()
         for t in TOKENS:
             if t in name:
                 tok[t].add(rd)
 
-    pending = [r['gantry_id'] for r in csv.DictReader(open('data/erp/crosswalk.csv')) if not r['shp_record'].strip()]
+    with open("data/erp/crosswalk.csv") as fh:
+        pending = [r["gantry_id"] for r in csv.DictReader(fh) if not r["shp_record"].strip()]
     for gid_s in pending:
         gid = int(gid_s)
-        name = rates.get(str(gid), {}).get('location', '')
+        name = rates.get(str(gid), {}).get("location", "")
         codes = set()
         for t in TOKENS:
             if t in name.upper():
@@ -45,19 +52,19 @@ def main():
         anc = anchors.get(gid)
         cands = []
         for recno, (line, dbf) in by_rec.items():
-            if (dbf.get('TYP_CD') or '').strip() != 'P':
+            if (dbf.get("TYP_CD") or "").strip() != "P":
                 continue
-            rd = (dbf.get('RD_CD') or '').strip()
+            rd = (dbf.get("RD_CD") or "").strip()
             if codes and rd not in codes:
                 continue
             m = mid(line)
             d = dist(m, anc) if anc else 9e9
-            osm_ok = any(dist(m, (o['lon'], o['lat'])) <= 60 for o in osm)
+            osm_ok = any(dist(m, (o["lon"], o["lat"])) <= 60 for o in osm)
             cands.append((d, recno, rd, osm_ok, round(bearing(line), 1)))
         cands.sort()
-        print(f'{gid:>3} {name[:44]:44} codes={sorted(codes) if codes else "ALL"}')
+        print(f"{gid:>3} {name[:44]:44} codes={sorted(codes) if codes else 'ALL'}")
         for d, recno, rd, osm_ok, bear in cands[:4]:
-            print(f'      rec={recno:>4} d={d:6.1f}m rd={rd or "-":<8} osm={osm_ok} bearing={bear}')
+            print(f"      rec={recno:>4} d={d:6.1f}m rd={rd or '-':<8} osm={osm_ok} bearing={bear}")
 
 
 if __name__ == "__main__":
