@@ -1,0 +1,12 @@
+{"ts": "2026-12-12T02:23:23Z", "mode": "check", "source": "rates_zip", "status": "ok", "detail": "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"}
+{"ts": "2026-12-12T02:23:23Z", "mode": "check", "source": "geometry_zip", "status": "recoverable", "detail": "HTTP Error 404: Not Found"}
+{"ts": "2026-12-12T02:23:23Z", "mode": "check", "source": "mirror_geojson", "status": "ok", "detail": "065bc842dafc8330305d6c2145388240d7454d9a352503405489c6995ba99192"}
+{"ts": "2026-12-12T02:23:50Z", "mode": "check", "source": "rates_zip", "status": "ok", "detail": "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"}
+{"ts": "2026-12-12T02:23:50Z", "mode": "check", "source": "geometry_zip", "status": "recoverable", "detail": "HTTP Error 404: Not Found"}
+{"ts": "2026-12-12T02:23:50Z", "mode": "check", "source": "mirror_geojson", "status": "ok", "detail": "065bc842dafc8330305d6c2145388240d7454d9a352503405489c6995ba99192"}
+{"ts": "2026-12-12T02:24:08Z", "mode": "check", "source": "rates_zip", "status": "ok", "detail": "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"}
+{"ts": "2026-12-12T02:24:08Z", "mode": "check", "source": "geometry_zip", "status": "recoverable", "detail": "HTTP Error 404: Not Found"}
+{"ts": "2026-12-12T02:24:08Z", "mode": "check", "source": "mirror_geojson", "status": "ok", "detail": "065bc842dafc8330305d6c2145388240d7454d9a352503405489c6995ba99192"}
+{"ts": "2026-12-12T02:33:10Z", "mode": "check", "source": "rates_zip", "status": "ok", "detail": "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"}
+{"ts": "2026-12-12T02:33:10Z", "mode": "check", "source": "geometry_zip", "status": "recoverable", "detail": "HTTP Error 404: Not Found"}
+{"ts": "2026-12-12T02:33:10Z", "mode": "check", "source": "mirror_geojson", "status": "ok", "detail": "065bc842dafc8330305d6c2145388240d7454d9a352503405489c6995ba99192"}

@@ -1,0 +1,29 @@
+gantry_id,shp_record,distance_m,evidence,reviewed_on
+9,,,pending: nearest rec=789 at 62m lacks OSM corroboration; OSM corroborates recs 786/769/787 at 231-258m (>150m anchor limit); 789 bearing 215deg matches Bencoolen street direction but uncorroborated,
+23,732,240.100,tier1:osm=5917173965;anchor_m=240.1;curator=coordinator;date=2026-12-12,2026-12-12
+28,,,pending: no candidate within 400m of anchor; rec 171 belongs to auto-matched gantry (collision guard),
+30,152,161.000,tier1:osm=5917086938;anchor_m=161.0;curator=coordinator;date=2026-12-12,2026-12-12
+31,,,"pending: set member: same candidate pair (rec 394/559, no OSM) as gantry 33; cannot disambiguate within the set",
+32,543,0.000,tier1:osm=2706536614;anchor_m=94.3;mirror_m=0.000;curator=coordinator;date=2026-12-12,2026-12-12
+33,,,"pending: set member: same candidate pair (rec 394/559, no OSM) as gantry 31; cannot disambiguate within the set",
+35,,,pending: no candidate within 400m of anchor,
+41,,,pending: no candidate within 400m of anchor,
+42,,,pending: tie rec 32 vs rec 29 at ~97m with opposite bearings (slip-road pair); name does not state direction,
+45,544,0.000,tier1:osm=5918710354;anchor_m=143.3;mirror_m=0.000;curator=coordinator;date=2026-12-12,2026-12-12
+46,,,pending: nearest rec=295 at 160m exceeds 150m limit and lacks OSM corroboration,
+50,,,pending: no candidate within 400m of anchor,
+51,,,pending: no candidate within 400m of anchor,
+52,,,pending: no candidate within 400m of anchor,
+53,,,pending: no candidate within 400m of anchor,
+54,,,pending: no candidate within 400m of anchor,
+55,,,"pending: nearest rec=352 at 182m exceeds 150m limit, no OSM, bearing along-road not cross-road",
+56,,,pending: nearest rec=559 at 247m exceeds 150m limit and lacks OSM corroboration,
+66,,,pending: no candidate within 400m of anchor; rec 170/171 belong to auto-matched gantries (collision guard),
+67,663,207.100,tier1:osm=239906598;anchor_m=207.1;curator=coordinator;date=2026-12-12,2026-12-12
+68,,,pending: no candidate within 400m of anchor,
+69,,,pending: rec 171/170 both OSM-corroborated but 211/230m (>150m) and tie; column label covers several gantries,
+70,,,pending: OSM-corroborated recs 848/849 at 330/336m exceed 150m; nearer recs 649/772 uncorroborated,
+71,,,pending: no candidate within 400m of anchor,
+72,,,pending: rec 528 collides with auto-matched gantry 16 (Beach Road); next candidates uncorroborated or >150m,2026-12-12
+73,,,pending: no candidate within 400m of anchor,
+74,,,pending: no candidate within 400m of anchor,

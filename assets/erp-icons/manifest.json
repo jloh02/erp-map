@@ -1,0 +1,98 @@
+[
+  {
+    "file": "assets/erp-icons/erp-arrow-n.png",
+    "compass": "N",
+    "bearing_degrees": 0.0,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-nne.png",
+    "compass": "NNE",
+    "bearing_degrees": 22.5,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-ne.png",
+    "compass": "NE",
+    "bearing_degrees": 45.0,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-ene.png",
+    "compass": "ENE",
+    "bearing_degrees": 67.5,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-e.png",
+    "compass": "E",
+    "bearing_degrees": 90.0,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-ese.png",
+    "compass": "ESE",
+    "bearing_degrees": 112.5,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-se.png",
+    "compass": "SE",
+    "bearing_degrees": 135.0,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-sse.png",
+    "compass": "SSE",
+    "bearing_degrees": 157.5,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-s.png",
+    "compass": "S",
+    "bearing_degrees": 180.0,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-ssw.png",
+    "compass": "SSW",
+    "bearing_degrees": 202.5,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-sw.png",
+    "compass": "SW",
+    "bearing_degrees": 225.0,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-wsw.png",
+    "compass": "WSW",
+    "bearing_degrees": 247.5,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-w.png",
+    "compass": "W",
+    "bearing_degrees": 270.0,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-wnw.png",
+    "compass": "WNW",
+    "bearing_degrees": 292.5,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-nw.png",
+    "compass": "NW",
+    "bearing_degrees": 315.0,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-arrow-nnw.png",
+    "compass": "NNW",
+    "bearing_degrees": 337.5,
+    "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  }
+]

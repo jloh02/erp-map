@@ -1,0 +1,15 @@
+{
+ "rates_zip": {
+  "url": "https://datamall.lta.gov.sg/content/dam/datamall/datasets/Facts_Figures/Traffic_and_Trips/ERP%20Rates.zip",
+  "sha256": "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"
+ },
+ "geometry_zip": {
+  "url": "https://datamall.lta.gov.sg/content/dam/datamall/datasets/Facts_Figures/Traffic_and_Trips/ERP%20Gantry.zip",
+  "sha256": "6c3fd0a705799caf8b246cf5d5b1cb643afc9c1a431818f53c1b42bee8a76351"
+ },
+ "mirror_geojson": {
+  "url": "https://api-open.data.gov.sg/v1/public/api/datasets/d_753090823cc9920ac41efaa6530c5893/poll-download",
+  "sha256": "065bc842dafc8330305d6c2145388240d7454d9a352503405489c6995ba99192",
+  "note": "poll-download returns JSON carrying a temporary URL; the pin is over the fetched GeoJSON bytes"
+ }
+}

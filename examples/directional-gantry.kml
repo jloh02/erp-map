@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>DEMO only | Directional ERP markings</name>
+    <description>Fictional roads, coordinates and schedule. No actual ERP charging location is represented.</description>
+    <Style id="road"><LineStyle><color>ffc0c0c0</color><width>2</width></LineStyle></Style>
+    <Style id="gate"><LineStyle><color>ff5714ad</color><width>5</width></LineStyle></Style>
+    <Style id="arrow"><LineStyle><color>ff933528</color><width>3</width></LineStyle></Style>
+    <Style id="box">
+      <LineStyle><color>ff0060ef</color><width>2</width></LineStyle>
+      <PolyStyle><color>400060ef</color></PolyStyle>
+    </Style>
+
+    <Placemark id="demo-nb-west-edge">
+      <name>DEMO context | Northbound west edge</name>
+      <styleUrl>#road</styleUrl>
+      <LineString><coordinates>104.999940,1.331950 104.999940,1.334050</coordinates></LineString>
+    </Placemark>
+    <Placemark id="demo-nb-east-edge">
+      <name>DEMO context | Northbound east edge</name>
+      <styleUrl>#road</styleUrl>
+      <LineString><coordinates>105.000060,1.331950 105.000060,1.334050</coordinates></LineString>
+    </Placemark>
+    <Placemark id="demo-opposite">
+      <name>DEMO context | Southbound centreline</name>
+      <description>Opposite carriageway, outside the fictional gate.</description>
+      <styleUrl>#road</styleUrl>
+      <LineString><coordinates>105.000160,1.331950 105.000160,1.334050</coordinates></LineString>
+    </Placemark>
+    <Placemark id="demo-slip">
+      <name>DEMO context | Bypass slip lane centreline</name>
+      <description>Fictional uncharged slip lane diverging before the gate.</description>
+      <styleUrl>#road</styleUrl>
+      <LineString>
+        <coordinates>104.999940,1.332400 104.999840,1.332650 104.999840,1.333150 104.999680,1.333550</coordinates>
+      </LineString>
+    </Placemark>
+
+    <Placemark id="demo-gate">
+      <name>DEMO | Gate | Main road northbound</name>
+      <description>Fictional passenger-car schedule (Singapore time). Mon–Fri 07:30–08:00 S$1, 08:00–08:30 S$2. S$0 outside those windows and on public holidays. End times excluded. No actual ERP charge is represented.</description>
+      <styleUrl>#gate</styleUrl>
+      <LineString><coordinates>104.999940,1.333000 105.000060,1.333000</coordinates></LineString>
+    </Placemark>
+    <Placemark id="demo-approach-shaft">
+      <name>DEMO | Approach | Main road northbound</name>
+      <description>Travel north along the fictional main carriageway toward the transverse gate. Tap the gate for the demo schedule.</description>
+      <styleUrl>#arrow</styleUrl>
+      <LineString><coordinates>105.000000,1.332650 105.000000,1.332955</coordinates></LineString>
+    </Placemark>
+    <Placemark id="demo-approach-tip">
+      <name>DEMO | Arrowhead | Main road northbound</name>
+      <description>The arrowhead points toward the fictional gate.</description>
+      <styleUrl>#arrow</styleUrl>
+      <LineString>
+        <coordinates>104.999960,1.332885 105.000000,1.332955 105.000040,1.332885</coordinates>
+      </LineString>
+    </Placemark>
+
+    <Placemark id="demo-pin">
+      <name>DEMO | Pin comparison | Main road northbound</name>
+      <description>Fictional point on the northbound centreline, south of the gate example for comparison.</description>
+      <Point><coordinates>105.000000,1.332200</coordinates></Point>
+    </Placemark>
+    <Placemark id="demo-area">
+      <name>DEMO | Area comparison | Main road northbound</name>
+      <description>Fictional box north of the gate example. The box covers a stretch of road and illustrates how it can read as a charged area.</description>
+      <styleUrl>#box</styleUrl>
+      <Polygon>
+        <outerBoundaryIs>
+          <LinearRing>
+            <coordinates>
+              104.999940,1.333710 105.000060,1.333710 105.000060,1.333890
+              104.999940,1.333890 104.999940,1.333710
+            </coordinates>
+          </LinearRing>
+        </outerBoundaryIs>
+      </Polygon>
+    </Placemark>
+  </Document>
+</kml>
