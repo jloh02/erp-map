@@ -77,6 +77,10 @@ Standard-library `unittest` only, no extra dependencies; run from the repo root 
 
 The suite checks that every module imports and compiles, the example KML parses, path constants resolve, icon generation is deterministic and reproduces the committed `assets/erp-icons/` byte-for-byte, and every entry point answers `--help`.
 
+## Code standards
+
+Style and hygiene are machine-checked: ruff (check + format, 120 columns) for Python, ESLint's recommended rules for the one browser snippet, and pre-commit hooks (including a ~1 MiB large-file guard) for everyone committing. The `lint` workflow runs the same tools on every pull request to `dev`. [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) covers the judgement calls: determinism rules, stdlib-first pipeline code, loud error handling, privacy hygiene, and how to run every check locally.
+
 ## Repo layout
 
 ```
@@ -90,7 +94,7 @@ src/erpmap/            Python package (installed by pip install -e .)
   pipeline/            public-data pipeline: fetch, pdf_rates, join,
                        curate, curation_candidates, validate
 tests/                 stdlib unittest smoke suite
-docs/                  design notes and join rules
+docs/                  design notes, join rules, coding standards
 examples/              example KML
 data/erp/              published public-data outputs (CSV/JSON/ledger)
 assets/erp-icons/      generated icons + manifest.json
