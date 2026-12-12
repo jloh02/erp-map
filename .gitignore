@@ -29,3 +29,6 @@ dist/
 /maps-decompiled-en-res/
 /notes/
 /ttl-obs/
+# Local helper scripts that must never be published (browser-session tooling,
+# dev scaffolding). All shipped tools live in src/erpmap/.
+/tools/
