@@ -108,3 +108,18 @@ This repository is public. Local-only material never belongs here: working notes
 ## Planned app
 
 The planned standalone map will show the direction each gantry applies to alongside its rate. Start with the [directional gantry design](docs/directional-gantries.md) and [example KML](examples/directional-gantry.kml). The standalone app and deployment configuration are still to be built.
+
+## CI and previews
+
+Every pull request targeting `dev` and every push to `dev` runs the [CI workflow](.github/workflows/ci.yml):
+
+- **Tests** — installs the package on Python 3.12 and runs the full `unittest` suite, including the icon determinism tests. Determinism claim: icon generation is byte-identical across runs on the same machine, `manifest.json` is byte-identical everywhere, and the PNG assets match the committed icons within a pixel-similarity threshold (mean per-channel difference ≤ 8/255) because system-font rendering drifts slightly between OS builds. The macOS system font used for the badges is proprietary and deliberately not vendored; Pillow is pinned exactly.
+- **Preview bundle** — regenerates a deterministic, offline preview of [examples/directional-gantry.kml](examples/directional-gantry.kml) with `python3 -m erpmap.preview` (standard library only: no network, no map tiles, no external services). The bundle contains a static SVG of every feature, a copy of the icon contact sheet, a KML validation report (feature count, geometry types, polygon ring closure, styleUrl resolution) and a SHA-256 manifest. The same commit always produces a byte-identical bundle; the job summary lists the contents with their hashes plus the validation and icon-gate results.
+
+To preview a PR: open the run in the **Actions** tab, download the **erp-preview** artifact under **Artifacts** at the bottom of the preview job, unzip it and open `directional-gantry.svg` in a browser. The SVG uses a schematic projection (each axis scaled to the bounding box, north up): it shows feature layout and styling, not geographic proportions.
+
+The generator also runs locally:
+
+```sh
+.venv/bin/python -m erpmap.preview --out cache/preview
+```
