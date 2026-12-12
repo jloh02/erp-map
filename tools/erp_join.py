@@ -54,7 +54,7 @@ RATES_ZIP_URL = (
 SHAPEFILE_ZIP_SHA256 = "6c3fd0a705799caf8b246cf5d5b1cb643afc9c1a431818f53c1b42bee8a76351"
 SHAPEFILE_ZIP_URL = (
     "https://datamall.lta.gov.sg/content/dam/datamall/datasets/"
-    "Facts_Figures/Traffic_and_Trips/ERP%20Gantry.zip"
+    "Geospatial/ERPGantry_Sep2026.zip"
 )
 EFFECTIVE_DATE = "2026-11-23"
 
