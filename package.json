@@ -1,0 +1,13 @@
+{
+  "name": "erp-map",
+  "private": true,
+  "description": "Dev tooling only: pins ESLint for the browser snippet src/erpmap/web/rate.js. This repository has no JavaScript build system and no runtime dependencies.",
+  "type": "module",
+  "scripts": {
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0"
+  }
+}
