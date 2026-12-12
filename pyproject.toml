@@ -7,9 +7,12 @@ name = "erpmap"
 version = "0.1.0"
 description = "ERP Map: Google My Maps rate-label prototype and public LTA/data.gov.sg/OSM ERP data pipeline"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = [
-    "Pillow",
+    # Pinned exactly: the committed assets/erp-icons PNGs are only
+    # byte-reproducible with this Pillow release (rasterizer/encoder drift
+    # between versions changes rendering slightly).
+    "Pillow==13.0.0",
 ]
 
 [project.scripts]
