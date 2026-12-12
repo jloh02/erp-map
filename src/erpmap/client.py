@@ -5,7 +5,6 @@ import http.cookiejar
 import json
 import re
 import stat
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import (
@@ -14,7 +13,6 @@ from urllib.request import (
     Request,
     build_opener,
 )
-
 
 ORIGIN = "https://www.google.com"
 EDITOR_PATH = "/maps/d/u/0/"
@@ -75,12 +73,14 @@ def parse_editor(html, map_id):
                     for attr in (marker[11] if len(marker) > 11 else None) or []
                     if isinstance(attr, list) and len(attr) > 9 and isinstance(attr[9], str)
                 }
-                markers.append({
-                    "id": marker[0],
-                    "name": attributes.get(NAME_KEY),
-                    "rate": attributes.get(RATE_KEY),
-                    "description": attributes.get(DESCRIPTION_KEY),
-                })
+                markers.append(
+                    {
+                        "id": marker[0],
+                        "name": attributes.get(NAME_KEY),
+                        "rate": attributes.get(RATE_KEY),
+                        "description": attributes.get(DESCRIPTION_KEY),
+                    }
+                )
             result.append({"id": layer[0], "name": layer[1], "markers": markers})
     except (KeyError, IndexError, TypeError, ValueError) as error:
         raise MyMapsError("My Maps returned a different map or an unsupported editor format.") from error
@@ -112,14 +112,18 @@ class MyMapsClient:
     def _request(self, route, form=None):
         url = ORIGIN + EDITOR_PATH + route
         body = None if form is None else urlencode(form).encode("ascii")
-        request = Request(url, data=body, headers={
-            "Cache-Control": "no-cache",
-            # The editor endpoint redirects non-browser clients to sign-in.
-            "User-Agent": (
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
-            ),
-        })
+        request = Request(
+            url,
+            data=body,
+            headers={
+                "Cache-Control": "no-cache",
+                # The editor endpoint redirects non-browser clients to sign-in.
+                "User-Agent": (
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+                ),
+            },
+        )
         if form is not None:
             request.add_header("Origin", ORIGIN)
         try:
@@ -148,10 +152,13 @@ class MyMapsClient:
             return result
 
         mutation = encode_field_write(map_id, layer_id, marker_id, RATE_KEY, target)
-        self._request("mutate?cid=mp&rt=j", {
-            "f.req": json.dumps(mutation, separators=(",", ":")),
-            "at": token,
-        })
+        self._request(
+            "mutate?cid=mp&rt=j",
+            {
+                "f.req": json.dumps(mutation, separators=(",", ":")),
+                "at": token,
+            },
+        )
         updated_layers, _ = self.read(map_id)
         saved = find_marker(updated_layers, layer_id, marker_id)["rate"]
         if saved != target:
@@ -173,22 +180,27 @@ class MyMapsClient:
             return result
 
         mutation = encode_field_write(map_id, layer_id, marker_id, DESCRIPTION_KEY, text)
-        self._request("mutate?cid=mp&rt=j", {
-            "f.req": json.dumps(mutation, separators=(",", ":")),
-            "at": token,
-        })
+        self._request(
+            "mutate?cid=mp&rt=j",
+            {
+                "f.req": json.dumps(mutation, separators=(",", ":")),
+                "at": token,
+            },
+        )
         updated_layers, _ = self.read(map_id)
         saved = find_field_marker(updated_layers, layer_id, marker_id)["description"]
         if saved != text:
-            raise MyMapsError(f"Readback returned a different description. Check the editor before retrying.")
+            raise MyMapsError("Readback returned a different description. Check the editor before retrying.")
         return {**result, "description": saved, "status": "updated"}
 
 
 def find_marker(layers, layer_id, marker_id):
     matches = [
         marker
-        for layer in layers if layer["id"] == layer_id
-        for marker in layer["markers"] if marker["id"] == marker_id
+        for layer in layers
+        if layer["id"] == layer_id
+        for marker in layer["markers"]
+        if marker["id"] == marker_id
     ]
     if len(matches) != 1 or not isinstance(matches[0]["rate"], str):
         raise MyMapsError("Expected exactly one marker with an existing text current_rate field.")
@@ -198,8 +210,10 @@ def find_marker(layers, layer_id, marker_id):
 def find_field_marker(layers, layer_id, marker_id):
     matches = [
         marker
-        for layer in layers if layer["id"] == layer_id
-        for marker in layer["markers"] if marker["id"] == marker_id
+        for layer in layers
+        if layer["id"] == layer_id
+        for marker in layer["markers"]
+        if marker["id"] == marker_id
     ]
     if len(matches) != 1:
         raise MyMapsError("Expected exactly one marker with that ID in that layer.")

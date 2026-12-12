@@ -27,6 +27,7 @@ crosswalk -> byte-identical outputs.
 Public-safe: no map ids, device serials, account emails or credentials. No live
 My Maps map, Pixel or browser session is touched.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -48,14 +49,10 @@ RATES_JSON_SHA256 = "76d8667e1a1f74acd5b86e9d249514893861b9fc9654094ab9b19bf7b63
 RATES_ZIP_SHA256 = "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"
 RATES_PDF_SHA256 = "a7b8bb19b5d272e0554a9eb88097742a66bd3390ba46421a1bff10ff65497312"
 RATES_ZIP_URL = (
-    "https://datamall.lta.gov.sg/content/dam/datamall/datasets/"
-    "Facts_Figures/Traffic_and_Trips/ERP%20Rates.zip"
+    "https://datamall.lta.gov.sg/content/dam/datamall/datasets/Facts_Figures/Traffic_and_Trips/ERP%20Rates.zip"
 )
 SHAPEFILE_ZIP_SHA256 = "6c3fd0a705799caf8b246cf5d5b1cb643afc9c1a431818f53c1b42bee8a76351"
-SHAPEFILE_ZIP_URL = (
-    "https://datamall.lta.gov.sg/content/dam/datamall/datasets/"
-    "Geospatial/ERPGantry_Sep2026.zip"
-)
+SHAPEFILE_ZIP_URL = "https://datamall.lta.gov.sg/content/dam/datamall/datasets/Geospatial/ERPGantry_Sep2026.zip"
 EFFECTIVE_DATE = "2026-11-23"
 
 ATIBUTION = (
@@ -80,6 +77,7 @@ ARCHIVE = "archive"
 # Rule constants.
 MATCH_THRESHOLD_M = 40.0
 TIE_WINDOW_M = 1.0
+
 
 # --------------------------------------------------------------------------- #
 # Hashing
@@ -124,9 +122,7 @@ def _download(url: str, dest: str, expected_sha256: str | None = None) -> bytes:
         data = r.read()
     actual = _sha256_bytes(data)
     if expected_sha256 is not None and actual != expected_sha256:
-        raise SystemExit(
-            f"fatal: sha256 mismatch for {url}: {actual} != {expected_sha256}"
-        )
+        raise SystemExit(f"fatal: sha256 mismatch for {url}: {actual} != {expected_sha256}")
     with open(dest, "wb") as fh:
         fh.write(data)
     return data
@@ -183,7 +179,7 @@ def _aux_radii(phi: float):
     """Prime-vertical (nu) and meridian (rho) radii of curvature, and tan(phi)."""
     sp = math.sin(phi)
     d = 1 - _G_E2 * sp * sp
-    return _GA / math.sqrt(d), _GA * (1 - _G_E2) / d ** 1.5, math.tan(phi)
+    return _GA / math.sqrt(d), _GA * (1 - _G_E2) / d**1.5, math.tan(phi)
 
 
 def _svy21_forward(phi: float, lam: float):
@@ -204,13 +200,10 @@ def _svy21_forward(phi: float, lam: float):
     # correction) so this is the exact inverse of _svy21_inverse.
     nu, rho, tan_p = _aux_radii(phi)
     xi_c = (e - _G_FE) / nu
-    corr = (
-        (nu * tan_p / (2 * rho))
-        * (
-            xi_c**2
-            - xi_c**4 * (4 * (rho**2 + nu**2) - 3 * rho**2 * tan_p**2) / (15 * nu**2)
-            + xi_c**6 * (8 * (2 * rho**4 + 26 * rho**2 * nu**2 - 121 * nu**4)) / (105 * nu**4)
-        )
+    corr = (nu * tan_p / (2 * rho)) * (
+        xi_c**2
+        - xi_c**4 * (4 * (rho**2 + nu**2) - 3 * rho**2 * tan_p**2) / (15 * nu**2)
+        + xi_c**6 * (8 * (2 * rho**4 + 26 * rho**2 * nu**2 - 121 * nu**4)) / (105 * nu**4)
     )
     n = _G_FN + _meridian_arc(phi + corr) - _meridian_arc(_G_LAT0)
     return e, n
@@ -229,7 +222,7 @@ def _svy21_inverse(e: float, n: float):
         phi -= step
         if abs(step) < 1e-15:
             break
-    sp, cp = math.sin(phi), math.cos(phi)
+    cp = math.cos(phi)
     nu, rho, tan_p = _aux_radii(phi)
     xi = x / nu
     phi_out = phi - (
@@ -240,14 +233,10 @@ def _svy21_inverse(e: float, n: float):
             + xi**6 * (8 * (2 * rho**4 + 26 * rho**2 * nu**2 - 121 * nu**4)) / (105 * nu**4)
         )
     )
-    lam_out = (
-        _G_LON0
-        + (xi / cp)
-        * (
-            1
-            - xi**2 * (1 + 2 * rho**2 * tan_p**2) / (3 * nu**2)
-            + xi**4 * (5 - 18 * tan_p**2 + tan_p**4 + 14 * rho**2 + 58 * rho**2 * tan_p**2) / (315 * nu**4)
-        )
+    lam_out = _G_LON0 + (xi / cp) * (
+        1
+        - xi**2 * (1 + 2 * rho**2 * tan_p**2) / (3 * nu**2)
+        + xi**4 * (5 - 18 * tan_p**2 + tan_p**4 + 14 * rho**2 + 58 * rho**2 * tan_p**2) / (315 * nu**4)
     )
     return phi_out, lam_out
 
@@ -310,9 +299,12 @@ def _parse_shapefile(dir_path: str):
     shp_path = os.path.join(dir_path, "Gantry.shp")
     dbf_path = os.path.join(dir_path, "Gantry.dbf")
     prj_path = os.path.join(dir_path, "Gantry.prj")
-    shp = open(shp_path, "rb").read()
-    dbf = open(dbf_path, "rb").read()
-    prj_text = open(prj_path, "r", encoding="ascii", errors="replace").read().strip()
+    with open(shp_path, "rb") as fh:
+        shp = fh.read()
+    with open(dbf_path, "rb") as fh:
+        dbf = fh.read()
+    with open(prj_path, encoding="ascii", errors="replace") as fh:
+        prj_text = fh.read().strip()
 
     # DBF field descriptors: version(1) date(3) numrec(4 LE) hdrlen(2 LE) recsize(2 LE)
     hdrlen = struct.unpack("<H", dbf[8:10])[0]
@@ -325,7 +317,7 @@ def _parse_shapefile(dir_path: str):
             continue
         if dbf[i] == 0x0D:
             break
-        name = dbf[i:i + 11].decode("latin1").rstrip("\x00")
+        name = dbf[i : i + 11].decode("latin1").rstrip("\x00")
         width = dbf[i + 16]
         fields.append((name, width))
         i += 32
@@ -336,18 +328,18 @@ def _parse_shapefile(dir_path: str):
     records = []
     off = 100
     while off + 8 <= len(shp):
-        recno, content_len_words = struct.unpack(">ii", shp[off:off + 8])
+        recno, content_len_words = struct.unpack(">ii", shp[off : off + 8])
         body_off = off + 8
         body_len = content_len_words * 2
         if body_len <= 0 or body_off + body_len > len(shp):
             break
-        body = shp[body_off:body_off + body_len]
-        _shape_type, = struct.unpack("<i", body[0:4])
+        body = shp[body_off : body_off + body_len]
+        (_shape_type,) = struct.unpack("<i", body[0:4])
         n_parts, n_points = struct.unpack("<ii", body[36:44])
         pt_off = 44 + 4 * n_parts
         wgs = []
         for _ in range(n_points):
-            x, y = struct.unpack("<dd", body[pt_off:pt_off + 16])
+            x, y = struct.unpack("<dd", body[pt_off : pt_off + 16])
             wgs.append(_to_wgs84(x, y))
             pt_off += 16
         dbf_row = {}
@@ -356,7 +348,7 @@ def _parse_shapefile(dir_path: str):
         # row index = recno - 1, each row recsize bytes, first byte deletion flag.
         row_start = hdrlen + (recno - 1) * recsize
         for name, width in fields:
-            dbf_row[name] = dbf[row_start + pos: row_start + pos + width].decode("latin1")
+            dbf_row[name] = dbf[row_start + pos : row_start + pos + width].decode("latin1")
             pos += width
         records.append((recno, wgs, dbf_row))
         off = body_off + body_len
@@ -372,7 +364,8 @@ _MIRROR_TH_RE = re.compile(r"<th>([A-Z_]+)</th>\s*<td>([^<]*)</td>")
 
 def _load_mirror(path: str):
     """Return (features, number->[[lon,lat],...])."""
-    data = json.load(open(path, encoding="utf-8"))
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
     features = data.get("features", [])
     by_num = defaultdict(list)
     for feat in features:
@@ -392,7 +385,8 @@ def _load_mirror(path: str):
 # Rates spine
 # --------------------------------------------------------------------------- #
 def _load_rates(path: str):
-    data = json.load(open(path, encoding="utf-8"))
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
     gantries = data["gantries"]
     return data, {int(g): d for g, d in gantries.items()}
 
@@ -430,13 +424,15 @@ def _write_crosswalk(path: str, rows: dict):
         w.writerow(CROSSWALK_COLUMNS)
         for gid in sorted(rows):
             rec = rows[gid]
-            w.writerow([
-                gid,
-                rec["shp_record"] if rec["shp_record"] is not None else "",
-                f"{rec['distance_m']:.3f}" if rec["distance_m"] is not None else "",
-                rec["evidence"],
-                rec["reviewed_on"],
-            ])
+            w.writerow(
+                [
+                    gid,
+                    rec["shp_record"] if rec["shp_record"] is not None else "",
+                    f"{rec['distance_m']:.3f}" if rec["distance_m"] is not None else "",
+                    rec["evidence"],
+                    rec["reviewed_on"],
+                ]
+            )
 
 
 # --------------------------------------------------------------------------- #
@@ -476,7 +472,7 @@ class Joiner:
     def run(self):
         crosswalk = self.crosswalk
         spine_rows = []
-        ambiguous = []          # (gid, reason, [(lon,lat),...])
+        ambiguous = []  # (gid, reason, [(lon,lat),...])
         matched_samples = []
         archive = []
         statuses = defaultdict(int)
@@ -496,13 +492,20 @@ class Joiner:
                 recomputed = self._shp_distance(mirror_line, cw["shp_record"]) if mirror_line is not None else None
                 stored = cw["distance_m"]
                 if mirror_line is not None and stored is not None:
-                    stale = recomputed is None or recomputed > MATCH_THRESHOLD_M or abs(recomputed - stored) > MATCH_THRESHOLD_M
+                    stale = (
+                        recomputed is None
+                        or recomputed > MATCH_THRESHOLD_M
+                        or abs(recomputed - stored) > MATCH_THRESHOLD_M
+                    )
                 else:
                     stale = False  # no mirror/distance reference; cannot drift-check
                 if stale:
                     statuses[UNPLACED] += 1
-                    spine_rows.append(self._row(gid, location, UNPLACED, "crosswalk:stale",
-                                                recomputed, cw["shp_record"], None, stale=True))
+                    spine_rows.append(
+                        self._row(
+                            gid, location, UNPLACED, "crosswalk:stale", recomputed, cw["shp_record"], None, stale=True
+                        )
+                    )
                     continue
                 statuses[MATCHED] += 1
                 row = self._row(gid, location, MATCHED, "crosswalk", recomputed, cw["shp_record"], None)
@@ -558,19 +561,23 @@ class Joiner:
                 crosswalk[gid] = {"shp_record": None, "distance_m": None, "evidence": "", "reviewed_on": ""}
 
         # Archive: shapefile records attached to no matched spine.
-        attached = {row["shp_record"] for row in spine_rows if row["status"] == MATCHED and row["shp_record"] is not None}
+        attached = {
+            row["shp_record"] for row in spine_rows if row["status"] == MATCHED and row["shp_record"] is not None
+        }
         for recno, wgs, dbf_row in sorted(self.records):
             if recno in attached:
                 continue
-            archive.append({
-                "record": recno,
-                "shp_record": recno,
-                "gntry_num": (dbf_row.get("GNTRY_NUM") or "").strip(),
-                "rd_cd": (dbf_row.get("RD_CD") or "").strip(),
-                "typ_cd": (dbf_row.get("TYP_CD") or "").strip(),
-                "length_m": dbf_row.get("SHAPE_LEN", "").strip(),
-                "coordinates": wgs,
-            })
+            archive.append(
+                {
+                    "record": recno,
+                    "shp_record": recno,
+                    "gntry_num": (dbf_row.get("GNTRY_NUM") or "").strip(),
+                    "rd_cd": (dbf_row.get("RD_CD") or "").strip(),
+                    "typ_cd": (dbf_row.get("TYP_CD") or "").strip(),
+                    "length_m": dbf_row.get("SHAPE_LEN", "").strip(),
+                    "coordinates": wgs,
+                }
+            )
 
         statuses[ARCHIVE] = len(archive)
 
@@ -624,8 +631,10 @@ def _report_md(join, provenance, counts, seed_ids, mirror_stats) -> str:
     L.append("**Private working notes.** Unlisted in `.gitignore`; not committed or pushed.")
     L.append("")
     L.append(f"- Rates effective date: `{EFFECTIVE_DATE}`")
-    L.append(f"- Geometry source: ERP Gantry shapefile (SVY21, Sept 2026); projection SVY21 on WGS84 "
-             f"(see `Gantry.prj`, inverse transverse mercator implemented in this tool).")
+    L.append(
+        "- Geometry source: ERP Gantry shapefile (SVY21, Sept 2026); projection SVY21 on WGS84 "
+        "(see `Gantry.prj`, inverse transverse mercator implemented in this tool)."
+    )
     L.append(f"- Crosswalk threshold: `{MATCH_THRESHOLD_M:g} m`; tie window: `{TIE_WINDOW_M:g} m`.")
     L.append("")
     L.append("## Provenance (sha256 of every fetched artefact)")
@@ -652,9 +661,11 @@ def _report_md(join, provenance, counts, seed_ids, mirror_stats) -> str:
         L.append(f"| {status} | {counts[status]} |")
     L.append(f"| **spine total** | **{sum(counts[s] for s in (MATCHED, AMBIGUOUS, UNPLACED, CROSSWALKED))}** |")
     L.append("")
-    L.append(f"(mirror features: {mirror_stats['n_features']}; "
-             f"nonempty GNTRY_NUM: {mirror_stats['n_nonempty']}; numeric distinct: {mirror_stats['n_numeric']}; "
-             f"shapefile records: {mirror_stats['n_records']}; archive records: {counts[ARCHIVE]})")
+    L.append(
+        f"(mirror features: {mirror_stats['n_features']}; "
+        f"nonempty GNTRY_NUM: {mirror_stats['n_nonempty']}; numeric distinct: {mirror_stats['n_numeric']}; "
+        f"shapefile records: {mirror_stats['n_records']}; archive records: {counts[ARCHIVE]})"
+    )
     L.append("")
     L.append(f"## Sample matched rows with distances ({len(join['spine'])} spine rows)")
     L.append("")
@@ -662,8 +673,10 @@ def _report_md(join, provenance, counts, seed_ids, mirror_stats) -> str:
     L.append("|---|---|---|---|---|")
     matched_sorted = sorted(join["spine"], key=lambda r: (r["distance_m"] is None, r["distance_m"] or 0))
     for row in [r for r in matched_sorted if r["status"] == MATCHED][:15]:
-        L.append(f"| {row['gantry_id']} | {row['location']} | {row['match_source']} | "
-                 f"{row['distance_m']} | {row['shp_record']} |")
+        L.append(
+            f"| {row['gantry_id']} | {row['location']} | {row['match_source']} | "
+            f"{row['distance_m']} | {row['shp_record']} |"
+        )
     unmatched = [r for r in join["spine"] if r["status"] in (UNPLACED, AMBIGUOUS, CROSSWALKED)]
     if unmatched:
         L.append("")
@@ -671,9 +684,11 @@ def _report_md(join, provenance, counts, seed_ids, mirror_stats) -> str:
         L.append("")
         L.append("| gantry_id | location | status | source | distance_m |")
         L.append("|---|---|---|---|---|")
-        for row in sorted([r for r in unmatched if r["distance_m"] is not None],
-                          key=lambda r: -r["distance_m"])[:10]:
-            L.append(f"| {row['gantry_id']} | {row['location']} | {row['status']} | {row['match_source']} | {row['distance_m']} |")
+        for row in sorted([r for r in unmatched if r["distance_m"] is not None], key=lambda r: -r["distance_m"])[:10]:
+            L.append(
+                f"| {row['gantry_id']} | {row['location']} | {row['status']} | "
+                f"{row['match_source']} | {row['distance_m']} |"
+            )
     L.append("")
     L.append("## Ambiguity list")
     L.append("")
@@ -689,8 +704,10 @@ def _report_md(join, provenance, counts, seed_ids, mirror_stats) -> str:
     L.append("")
     L.append("## Crosswalk seed list")
     L.append("")
-    L.append(f"Seeded seed ids ({len(seed_ids)} rows): crosswalked + ambiguous gantries, "
-             f"evidence and reviewed_on left blank for human curation.")
+    L.append(
+        f"Seeded seed ids ({len(seed_ids)} rows): crosswalked + ambiguous gantries, "
+        f"evidence and reviewed_on left blank for human curation."
+    )
     L.append("")
     if seed_ids:
         L.append("| gantry_id | reason |")
@@ -703,10 +720,12 @@ def _report_md(join, provenance, counts, seed_ids, mirror_stats) -> str:
     L.append("")
     L.append("```sh")
     L.append("# Deterministic; re-run after any geometry-hash change and act on `stale` flags.")
-    L.append("erp-join "
-             f"--rates data/erp/gantry-rates-2026-11-23.json "
-             f"--sf-dir /tmp/erp-recon/sf/ERPGantry_Sep2026 "
-             f"--mirror /tmp/erp-recon/LTAGantryGEOJSON.geojson")
+    L.append(
+        "erp-join "
+        "--rates data/erp/gantry-rates-2026-11-23.json "
+        "--sf-dir /tmp/erp-recon/sf/ERPGantry_Sep2026 "
+        "--mirror /tmp/erp-recon/LTAGantryGEOJSON.geojson"
+    )
     L.append("# or fetch + verify pins over the network (sha256 checked):")
     L.append("erp-join --fetch")
     L.append("```")
@@ -735,7 +754,9 @@ def main(argv=None):
     ap.add_argument("--out-csv", default="data/erp/gantry-joined-2026-11-23.csv")
     ap.add_argument("--report", default="notes/erp-join-report.md")
     ap.add_argument("--cache-dir", default=os.path.expanduser("~/.cache/erp_join"))
-    ap.add_argument("--fetch", action="store_true", help="download artefacts from DataMall/data.gov.sg and verify sha256")
+    ap.add_argument(
+        "--fetch", action="store_true", help="download artefacts from DataMall/data.gov.sg and verify sha256"
+    )
     args = ap.parse_args(argv)
 
     # ---- gather + hash artefacts -----------------------------------------
@@ -745,7 +766,6 @@ def main(argv=None):
     if _sha256_bytes(rates_bytes) != RATES_JSON_SHA256:
         raise SystemExit(f"fatal: rates json sha256 mismatch for {rates_path}")
     rates_data, rates_by_id = _load_rates(rates_path)
-    spine_ids = sorted(rates_by_id)
 
     # shapefile: --sf-zip extracts+hashes+verifies; else use the verified local dir.
     if args.fetch and args.sf_zip:
@@ -800,7 +820,7 @@ def main(argv=None):
         "n_records": len(records),
     }
 
-    seed_ids = sorted(set(joiner.crosswalk) )
+    seed_ids = sorted(set(joiner.crosswalk))
     report = _report_md(result, provenance, counts, seed_ids, mirror_stats)
 
     # ---- outputs ----------------------------------------------------------
@@ -809,8 +829,9 @@ def main(argv=None):
         "dataset": "LTA ERP Rates (1PCU base-rate table)",
         "source_of_truth": "rates = spine (left join); geometry from ERP Gantry shapefile",
         "effective_date": EFFECTIVE_DATE,
-        "match_rules": "docs/erp-join-rules.md rules 1-4 (threshold {t} m, tie window {w} m)".format(
-            t=MATCH_THRESHOLD_M, w=TIE_WINDOW_M),
+        "match_rules": (
+            f"docs/erp-join-rules.md rules 1-4 (threshold {MATCH_THRESHOLD_M} m, tie window {TIE_WINDOW_M} m)"
+        ),
         "sort_keys": "spine rows by gantry_id (numeric); archive by shapefile record number",
         "pin": provenance,
         "statuses": counts,
@@ -818,27 +839,45 @@ def main(argv=None):
     obj = {
         "metadata": metadata,
         "spine": result["spine"],
-        "archive": [{"record": a["record"], "shp_record": a["shp_record"], "gntry_num": a["gntry_num"],
-                     "rd_cd": a["rd_cd"], "typ_cd": a["typ_cd"], "length_m": a["length_m"],
-                     "coordinates": a["coordinates"]} for a in result["archive"]],
+        "archive": [
+            {
+                "record": a["record"],
+                "shp_record": a["shp_record"],
+                "gntry_num": a["gntry_num"],
+                "rd_cd": a["rd_cd"],
+                "typ_cd": a["typ_cd"],
+                "length_m": a["length_m"],
+                "coordinates": a["coordinates"],
+            }
+            for a in result["archive"]
+        ],
     }
     _write_json(args.out_json, obj)
 
     csv_header = ["gantry_id", "location", "status", "match_source", "distance_m", "shp_record", "stale"]
-    csv_rows = [[r["gantry_id"], r["location"], r["status"], r["match_source"],
-                 "" if r["distance_m"] is None else f"{r['distance_m']:.3f}",
-                 "" if r["shp_record"] is None else r["shp_record"],
-                 "stale" if r.get("stale") else ""] for r in result["spine"]]
+    csv_rows = [
+        [
+            r["gantry_id"],
+            r["location"],
+            r["status"],
+            r["match_source"],
+            "" if r["distance_m"] is None else f"{r['distance_m']:.3f}",
+            "" if r["shp_record"] is None else r["shp_record"],
+            "stale" if r.get("stale") else "",
+        ]
+        for r in result["spine"]
+    ]
     _write_csv(args.out_csv, csv_header, csv_rows)
 
     with open(args.report, "w", encoding="utf-8") as fh:
         fh.write(report)
 
-    print("erp_join: matched={m} ambiguous={a} unplaced={u} crosswalked={c} archive={arc}".format(
-        m=counts[MATCHED], a=counts[AMBIGUOUS], u=counts[UNPLACED],
-        c=counts[CROSSWALKED], arc=counts[ARCHIVE]))
-    print(f"spine rows: {len(result['spine'])}  crosswalk seed rows: {len(seed_ids)}  "
-          f"geometry_hash: {geom_hash}")
+    print(
+        f"erp_join: matched={counts[MATCHED]} ambiguous={counts[AMBIGUOUS]} "
+        f"unplaced={counts[UNPLACED]} crosswalked={counts[CROSSWALKED]} "
+        f"archive={counts[ARCHIVE]}"
+    )
+    print(f"spine rows: {len(result['spine'])}  crosswalk seed rows: {len(seed_ids)}  geometry_hash: {geom_hash}")
     print(f"wrote {args.out_json}  {args.out_csv}  {args.crosswalk}  {args.report}")
 
 
@@ -846,7 +885,7 @@ def _mirror_nonempty_count(features):
     c = 0
     for f in features:
         pairs = dict(_MIRROR_TH_RE.findall(f.get("properties", {}).get("Description", "")))
-        if (pairs.get("GNTRY_NUM", "").strip()):
+        if pairs.get("GNTRY_NUM", "").strip():
             c += 1
     return c
 
