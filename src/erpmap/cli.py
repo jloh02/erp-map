@@ -15,7 +15,6 @@ from erpmap.client import (
     plan_rate_change,
 )
 
-
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]+")
 RATE = re.compile(r"\$(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?")
 
@@ -39,8 +38,14 @@ def run_browser_command(args):
         if not args.apply or plan["status"] == "unchanged":
             return plan
         saved = invoke_browser_tool(
-            "field", args.map_id, "--layer", args.layer, "--marker", args.marker,
-            "--text", args.text,
+            "field",
+            args.map_id,
+            "--layer",
+            args.layer,
+            "--marker",
+            args.marker,
+            "--text",
+            args.text,
         )
         return {
             **plan,
@@ -53,8 +58,16 @@ def run_browser_command(args):
         return plan
 
     saved = invoke_browser_tool(
-        "change", args.map_id, "--layer", args.layer, "--marker", args.marker,
-        "--from", args.previous, "--to", args.to,
+        "change",
+        args.map_id,
+        "--layer",
+        args.layer,
+        "--marker",
+        args.marker,
+        "--from",
+        args.previous,
+        "--to",
+        args.to,
     )
     return {
         **plan,
@@ -67,7 +80,9 @@ def invoke_browser_tool(phase, map_id, *options):
     try:
         completed = subprocess.run(
             [sys.executable, "-m", "erpmap.browser", phase, "--map-id", map_id, *options],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True,
+            text=True,
+            timeout=120,
         )
     except subprocess.TimeoutExpired:
         raise MyMapsError("The Chrome command timed out. Inspect the map before retrying any write.") from None
@@ -95,7 +110,9 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     session = cli.add_mutually_exclusive_group()
     session.add_argument("--cookies", type=Path, help="private Netscape-format cookie jar for a signed-in editor")
-    session.add_argument("--browser", action="store_true", help="use your signed-in Chrome editor via Apple Events on macOS")
+    session.add_argument(
+        "--browser", action="store_true", help="use your signed-in Chrome editor via Apple Events on macOS"
+    )
     commands = cli.add_subparsers(dest="command", required=True)
     inspect = commands.add_parser("inspect", help="list layers, marker IDs and current rates")
     inspect.add_argument("map_id", type=identifier)

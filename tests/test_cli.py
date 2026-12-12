@@ -31,7 +31,9 @@ class HelpTests(unittest.TestCase):
             with self.subTest(entry_point=name):
                 result = subprocess.run(
                     command_for(script, module_args) + ["--help"],
-                    capture_output=True, text=True, timeout=60,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("usage", result.stdout.lower())
@@ -41,7 +43,9 @@ class HelpTests(unittest.TestCase):
             with self.subTest(command=command):
                 result = subprocess.run(
                     command_for("erpmap", ["-m", "erpmap"]) + [command, "--help"],
-                    capture_output=True, text=True, timeout=60,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("usage", result.stdout.lower())
@@ -51,7 +55,9 @@ class HelpTests(unittest.TestCase):
             with self.subTest(phase=phase):
                 result = subprocess.run(
                     command_for(None, ["-m", "erpmap.browser"]) + [phase, "--help"],
-                    capture_output=True, text=True, timeout=60,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("usage", result.stdout.lower())

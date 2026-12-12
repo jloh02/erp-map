@@ -36,7 +36,8 @@ def _sha256(path):
 
 
 def _counts_from_report(path):
-    text = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
     counts = {}
     for status in STATUSES:
         m = re.search(r"\|\s*" + status + r"\s*\|\s*(\d+)\s*\|", text)
@@ -45,7 +46,8 @@ def _counts_from_report(path):
 
 
 def _sf_hashes_from_report(path):
-    text = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
     out = {}
     for m in re.finditer(r"\|\s*shapefile_files (Gantry\.\w+)\s*\|\s*`([0-9a-f]{64})`\s*\|", text):
         out[m.group(1)] = m.group(2)
@@ -55,10 +57,12 @@ def _sf_hashes_from_report(path):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--rates", default=os.path.join(REPO, "data/erp/gantry-rates-2026-11-23.json"))
-    ap.add_argument("--sf-dir", default=None,
-                    help="extracted shapefile dir (required unless cache extraction exists; volatile /tmp defaults are forbidden)")
-    ap.add_argument("--mirror", default=None,
-                    help="mirror GeoJSON path (required unless cache extraction exists)")
+    ap.add_argument(
+        "--sf-dir",
+        default=None,
+        help="extracted shapefile dir (required unless cache extraction exists; volatile /tmp defaults are forbidden)",
+    )
+    ap.add_argument("--mirror", default=None, help="mirror GeoJSON path (required unless cache extraction exists)")
     ap.add_argument("--crosswalk", default=os.path.join(REPO, "data/erp/crosswalk.csv"))
     ap.add_argument("--prev-report", default=os.path.join(REPO, "notes/erp-join-report.md"))
     args = ap.parse_args(argv)
@@ -69,15 +73,19 @@ def main(argv=None):
         if os.path.isdir(cache_sf):
             args.sf_dir = cache_sf
         else:
-            print("volatile /tmp defaults are forbidden; pass --sf-dir or populate "
-                  "cache/fetch-cache/extracted-sf", file=sys.stderr)
+            print(
+                "volatile /tmp defaults are forbidden; pass --sf-dir or populate cache/fetch-cache/extracted-sf",
+                file=sys.stderr,
+            )
             return 3
     if args.mirror is None:
         if os.path.exists(cache_mirror):
             args.mirror = cache_mirror
         else:
-            print("volatile /tmp defaults are forbidden; pass --mirror or populate "
-                  "cache/fetch-cache/mirror.json", file=sys.stderr)
+            print(
+                "volatile /tmp defaults are forbidden; pass --mirror or populate cache/fetch-cache/mirror.json",
+                file=sys.stderr,
+            )
             return 3
 
     reasons = []
@@ -99,15 +107,28 @@ def main(argv=None):
                 reasons.append(f"shapefile drift: {name} hash {got[:12]} != report {want[:12]}")
 
         proc = subprocess.run(
-            [sys.executable, "-m", "erpmap.pipeline.join",
-             "--rates", os.path.join(scratch, "rates.json"),
-             "--sf-dir", scratch,
-             "--mirror", os.path.join(scratch, "mirror.json"),
-             "--crosswalk", os.path.join(scratch, "crosswalk.csv"),
-             "--out-json", os.path.join(scratch, "joined.json"),
-             "--out-csv", os.path.join(scratch, "joined.csv"),
-             "--report", os.path.join(scratch, "report.md")],
-            capture_output=True, text=True, timeout=300,
+            [
+                sys.executable,
+                "-m",
+                "erpmap.pipeline.join",
+                "--rates",
+                os.path.join(scratch, "rates.json"),
+                "--sf-dir",
+                scratch,
+                "--mirror",
+                os.path.join(scratch, "mirror.json"),
+                "--crosswalk",
+                os.path.join(scratch, "crosswalk.csv"),
+                "--out-json",
+                os.path.join(scratch, "joined.json"),
+                "--out-csv",
+                os.path.join(scratch, "joined.csv"),
+                "--report",
+                os.path.join(scratch, "report.md"),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=300,
         )
         if proc.returncode != 0:
             reasons.append(f"scratch join failed: {proc.stderr.strip()[:200]}")
@@ -120,17 +141,24 @@ def main(argv=None):
 
             repo_csv = os.path.join(REPO, "data/erp/gantry-joined-2026-11-23.csv")
             if os.path.exists(repo_csv):
+
                 def match_set(path):
-                    return {(r["gantry_id"], r["shp_record"])
-                            for r in csv.DictReader(open(path, newline=""))
-                            if r["status"] == "matched" and r["shp_record"]}
+                    with open(path, newline="") as fh:
+                        return {
+                            (r["gantry_id"], r["shp_record"])
+                            for r in csv.DictReader(fh)
+                            if r["status"] == "matched" and r["shp_record"]
+                        }
+
                 only_repo = match_set(repo_csv) - match_set(os.path.join(scratch, "joined.csv"))
                 only_scratch = match_set(os.path.join(scratch, "joined.csv")) - match_set(repo_csv)
                 if only_repo or only_scratch:
-                    reasons.append(f"matched-set drift: only-repo={sorted(only_repo)[:6]} "
-                                   f"only-scratch={sorted(only_scratch)[:6]}")
+                    reasons.append(
+                        f"matched-set drift: only-repo={sorted(only_repo)[:6]} only-scratch={sorted(only_scratch)[:6]}"
+                    )
 
-            rows = list(csv.DictReader(open(os.path.join(scratch, "joined.csv"), newline="")))
+            with open(os.path.join(scratch, "joined.csv"), newline="") as fh:
+                rows = list(csv.DictReader(fh))
             spine = sum(1 for r in rows if r["status"] != "archive")
             attached = {}
             for r in rows:
@@ -139,8 +167,7 @@ def main(argv=None):
             dupes = {k: v for k, v in attached.items() if len(v) > 1}
             if dupes:
                 reasons.append(f"double attachment: {dupes}")
-            total_check = prev_counts.get("matched") and sum(
-                v for k, v in prev_counts.items() if k != "archive")
+            total_check = prev_counts.get("matched") and sum(v for k, v in prev_counts.items() if k != "archive")
             if total_check is not None and spine != total_check:
                 reasons.append(f"spine invariant: scratch spine {spine} != previous {total_check}")
 

@@ -29,3 +29,21 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "erpmap.web" = ["*.js"]
+
+[tool.ruff]
+# Matches requires-python above; keep in sync.
+target-version = "py311"
+# The existing code runs to ~116 columns; 120 keeps the linter honest
+# without churn. Raising it needs a reason, not just a long line.
+line-length = 120
+
+[tool.ruff.lint]
+# Pragmatic baseline: pycodestyle (E, W), pyflakes (F), isort (I),
+# pyupgrade (UP), bugbear (B), simplify (SIM). Deliberately no S (bandit)
+# or opinionated style rules; add rules only with a justification.
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# browser.py embeds AppleScript templates in f-strings: wrapping a line
+# would insert newlines into the generated AppleScript and change behaviour.
+"src/erpmap/browser.py" = ["E501"]

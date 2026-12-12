@@ -107,9 +107,7 @@ class PreviewReportTests(unittest.TestCase):
 
         # Count placemarks and geometry independently of the generator.
         root = ET.parse(paths.REPO_ROOT / "examples" / "directional-gantry.kml").getroot()
-        placemarks = [
-            node for node in root.iter() if local_name(node.tag) == "Placemark"
-        ]
+        placemarks = [node for node in root.iter() if local_name(node.tag) == "Placemark"]
         self.assertGreater(len(placemarks), 0, "committed example has no placemarks")
         self.assertEqual(report["feature_count"], len(placemarks))
 
@@ -128,9 +126,7 @@ class PreviewReportTests(unittest.TestCase):
 
         # Every styleUrl reference in the committed KML must resolve.
         defined = {
-            node.get("id")
-            for node in root.iter()
-            if local_name(node.tag) == "Style" and node.get("id") is not None
+            node.get("id") for node in root.iter() if local_name(node.tag) == "Style" and node.get("id") is not None
         }
         referenced = {
             child.text.strip()
@@ -158,11 +154,7 @@ class PreviewReportTests(unittest.TestCase):
             if local_name(placemark.tag) != "Placemark":
                 continue
             name = next(
-                (
-                    child.text.strip()
-                    for child in placemark
-                    if local_name(child.tag) == "name" and child.text
-                ),
+                (child.text.strip() for child in placemark if local_name(child.tag) == "name" and child.text),
                 None,
             )
             if name:

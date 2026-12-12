@@ -18,7 +18,6 @@ import argparse
 import csv
 import json
 import os
-import sys
 import time
 import urllib.parse
 import urllib.request
@@ -50,7 +49,7 @@ def load_osm_nodes():
     payload = None
     last_error = None
     for url in OSM_URLS:
-        for attempt in range(2):
+        for _ in range(2):
             try:
                 data = urllib.parse.urlencode({"data": OSM_QUERY}).encode()
                 req = urllib.request.Request(url, data=data, headers={"User-Agent": "erp-map-curation/0.1"})
@@ -66,7 +65,8 @@ def load_osm_nodes():
         raise SystemExit(f"OSM fetch failed on all mirrors: {last_error}")
     nodes = [
         {"id": e["id"], "lon": e["lon"], "lat": e["lat"]}
-        for e in payload.get("elements", []) if e.get("type") == "node"
+        for e in payload.get("elements", [])
+        if e.get("type") == "node"
     ]
     fetched_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with open(OSM_CACHE, "w", encoding="utf-8") as fh:
@@ -113,7 +113,6 @@ def main():
                 best = (oid, d)
         if best:
             osm_by_recno[recno] = best
-    corroborated = [(recno,) + midpoint(line) + osm_by_recno[recno] for recno, line, _ in records if recno in osm_by_recno]
     print(f"corroborated lines (OSM node within {PAIR_M:.0f} m): {len(osm_by_recno)} of {len(records)}")
 
     locations = {}
@@ -139,23 +138,33 @@ def main():
                     cands.append((d, recno, oid, pd, mx, my))
             cands.sort(key=lambda c: c[0])
             for rank, (d, recno, oid, pd, mx, my) in enumerate(cands[:TOP], 1):
-                rows.append({
-                    "gantry_id": gid,
-                    "location": locations.get(gid, ""),
-                    "rank": rank,
-                    "shp_record": recno,
-                    "dist_anchor_m": f"{d:.1f}",
-                    "osm_id": oid,
-                    "osm_pair_m": f"{pd:.1f}",
-                    "midpoint": f"{mx:.6f},{my:.6f}",
-                    "anchor": f"{alon:.4f},{alat:.4f}",
-                })
+                rows.append(
+                    {
+                        "gantry_id": gid,
+                        "location": locations.get(gid, ""),
+                        "rank": rank,
+                        "shp_record": recno,
+                        "dist_anchor_m": f"{d:.1f}",
+                        "osm_id": oid,
+                        "osm_pair_m": f"{pd:.1f}",
+                        "midpoint": f"{mx:.6f},{my:.6f}",
+                        "anchor": f"{alon:.4f},{alat:.4f}",
+                    }
+                )
             if not cands:
-                rows.append({
-                    "gantry_id": gid, "location": locations.get(gid, ""), "rank": 0,
-                    "shp_record": "", "dist_anchor_m": "", "osm_id": "",
-                    "osm_pair_m": "", "midpoint": "", "anchor": f"{alon:.4f},{alat:.4f}",
-                })
+                rows.append(
+                    {
+                        "gantry_id": gid,
+                        "location": locations.get(gid, ""),
+                        "rank": 0,
+                        "shp_record": "",
+                        "dist_anchor_m": "",
+                        "osm_id": "",
+                        "osm_pair_m": "",
+                        "midpoint": "",
+                        "anchor": f"{alon:.4f},{alat:.4f}",
+                    }
+                )
 
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", newline="", encoding="utf-8") as fh:
@@ -167,7 +176,11 @@ def main():
         top = [r for r in rows if r["gantry_id"] == gid and r["rank"] == 1]
         if top:
             t = top[0]
-            print(f"{gid:>3} {t['dist_anchor_m'] or '----':>7} m  rec={t['shp_record'] or '-':>4}  osm={t['osm_id'] or '-':>10}  {t['location'][:48]}")
+            print(
+                f"{gid:>3} {t['dist_anchor_m'] or '----':>7} m  "
+                f"rec={t['shp_record'] or '-':>4}  osm={t['osm_id'] or '-':>10}  "
+                f"{t['location'][:48]}"
+            )
         else:
             print(f"{gid:>3}  no candidate")
     print(f"wrote {args.out}")

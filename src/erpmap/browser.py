@@ -23,7 +23,6 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-
 SNIPPET_PATH = Path(__file__).resolve().parent / "web" / "rate.js"
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]+")
 RATE = re.compile(r"\$(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?")
@@ -76,7 +75,7 @@ def run_applescript(script):
 
 
 def find_tab(map_id):
-    script = f'''
+    script = f"""
 tell application "Google Chrome"
   repeat with wi from 1 to (count of windows)
     repeat with ti from 1 to (count of tabs of window wi)
@@ -91,7 +90,7 @@ tell application "Google Chrome"
   end repeat
   return "notfound"
 end tell
-'''
+"""
     location = run_applescript(script)
     if location == "notfound":
         url = f"https://www.google.com/maps/d/u/0/edit?mid={map_id}"
@@ -154,12 +153,15 @@ def run_phase(tab_id, map_id, method, parameters=None):
 
     deadline = time.monotonic() + POLL_SECONDS
     while time.monotonic() < deadline:
-        raw = evaluate(tab_id, f"""(() => {{
+        raw = evaluate(
+            tab_id,
+            f"""(() => {{
           const key = {state_key};
           const state = globalThis[key];
           if (state && state.state !== "running") delete globalThis[key];
           return JSON.stringify(state || null);
-        }})()""")
+        }})()""",
+        )
         state = json.loads(raw)
         if state is None:
             raise BrowserTestError("The editor navigated away. Inspect the map before retrying any write.")
@@ -192,15 +194,29 @@ def main():
         if args.phase == "inspect":
             state = run_phase(tab_id, args.map_id, "inspect")
         elif args.phase == "field":
-            state = run_phase(tab_id, args.map_id, "setField", {
-                "layerId": args.layer, "markerId": args.marker,
-                "field": "description", "text": args.text,
-            })
+            state = run_phase(
+                tab_id,
+                args.map_id,
+                "setField",
+                {
+                    "layerId": args.layer,
+                    "markerId": args.marker,
+                    "field": "description",
+                    "text": args.text,
+                },
+            )
         else:
-            state = run_phase(tab_id, args.map_id, "setRate", {
-                "layerId": args.layer, "markerId": args.marker,
-                "from": args.previous, "to": args.to,
-            })
+            state = run_phase(
+                tab_id,
+                args.map_id,
+                "setRate",
+                {
+                    "layerId": args.layer,
+                    "markerId": args.marker,
+                    "from": args.previous,
+                    "to": args.to,
+                },
+            )
     except (subprocess.TimeoutExpired, json.JSONDecodeError):
         print("Could not read the editor command result. Inspect the map before retrying any write.", file=sys.stderr)
         return 1

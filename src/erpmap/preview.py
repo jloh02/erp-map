@@ -26,6 +26,7 @@ Bundle contents (fixed names):
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import shutil
@@ -60,6 +61,7 @@ MANIFEST_NAME = "manifest.json"
 # --------------------------------------------------------------------------
 # KML parsing (namespace-agnostic, matching how the tests read the file)
 # --------------------------------------------------------------------------
+
 
 def _local(tag):
     return tag.rsplit("}", 1)[-1]
@@ -110,10 +112,8 @@ def parse_styles(root):
             if color is not None and color.text:
                 entry["stroke"] = color.text.strip()
             if width is not None and width.text:
-                try:
+                with contextlib.suppress(ValueError):
                     entry["width"] = float(width.text.strip())
-                except ValueError:
-                    pass
         poly = _child(node, "PolyStyle")
         if poly is not None:
             color = _child(poly, "color")
@@ -157,10 +157,12 @@ def parse_placemarks(root):
                         ring = _child(holder, "LinearRing")
                         if ring is None:
                             continue
-                        entry["rings"].append({
-                            "boundary": boundary,
-                            "points": parse_coordinates(_child_text(ring, "coordinates")),
-                        })
+                        entry["rings"].append(
+                            {
+                                "boundary": boundary,
+                                "points": parse_coordinates(_child_text(ring, "coordinates")),
+                            }
+                        )
         placemarks.append(entry)
     return placemarks
 
@@ -187,6 +189,7 @@ def kml_color(value):
 # Validation report
 # --------------------------------------------------------------------------
 
+
 def _repo_relative(path):
     try:
         return path.resolve().relative_to(REPO_ROOT).as_posix()
@@ -208,49 +211,42 @@ def build_report(kml_rel, styles, placemarks):
         resolved = None
         if style_url:
             referenced.add(style_url)
-            resolved = (
-                style_url.startswith("#")
-                and style_url[1:] in styles
-            )
+            resolved = style_url.startswith("#") and style_url[1:] in styles
 
-        features.append({
-            "index": index,
-            "id": placemark["id"],
-            "name": placemark["name"],
-            "geometry": geometry,
-            "coordinate_count": len(placemark["coordinates"])
-            + sum(len(ring["points"]) for ring in placemark["rings"]),
-            "style_url": style_url or None,
-            "style_resolved": resolved,
-        })
+        features.append(
+            {
+                "index": index,
+                "id": placemark["id"],
+                "name": placemark["name"],
+                "geometry": geometry,
+                "coordinate_count": len(placemark["coordinates"])
+                + sum(len(ring["points"]) for ring in placemark["rings"]),
+                "style_url": style_url or None,
+                "style_resolved": resolved,
+            }
+        )
 
         for ring in placemark["rings"]:
             points = ring["points"]
-            ring_checks.append({
-                "placemark": placemark["id"],
-                "boundary": ring["boundary"],
-                "vertex_count": len(points),
-                "closed": len(points) >= 4 and points[0] == points[-1],
-            })
+            ring_checks.append(
+                {
+                    "placemark": placemark["id"],
+                    "boundary": ring["boundary"],
+                    "vertex_count": len(points),
+                    "closed": len(points) >= 4 and points[0] == points[-1],
+                }
+            )
 
     defined = sorted(styles)
-    unresolved = sorted(
-        ref[1:] for ref in referenced
-        if not (ref.startswith("#") and ref[1:] in styles)
+    unresolved = sorted(ref[1:] for ref in referenced if not (ref.startswith("#") and ref[1:] in styles))
+    ok = (
+        bool(placemarks)
+        and all(feature["style_resolved"] for feature in features if feature["style_url"])
+        and all(check["closed"] for check in ring_checks)
     )
-    ok = bool(placemarks) and all(
-        feature["style_resolved"] for feature in features if feature["style_url"]
-    ) and all(check["closed"] for check in ring_checks)
 
-    flat = [
-        point
-        for placemark in placemarks
-        for point in placemark["coordinates"]
-    ] + [
-        point
-        for placemark in placemarks
-        for ring in placemark["rings"]
-        for point in ring["points"]
+    flat = [point for placemark in placemarks for point in placemark["coordinates"]] + [
+        point for placemark in placemarks for ring in placemark["rings"] for point in ring["points"]
     ]
     if flat:
         bounds = {
@@ -266,9 +262,7 @@ def build_report(kml_rel, styles, placemarks):
         "source": kml_rel,
         "ok": ok,
         "feature_count": len(placemarks),
-        "geometry_type_counts": {
-            geometry: geometry_counts[geometry] for geometry in sorted(geometry_counts)
-        },
+        "geometry_type_counts": {geometry: geometry_counts[geometry] for geometry in sorted(geometry_counts)},
         "features": features,
         "polygon_ring_closure": ring_checks,
         "style_urls": {
@@ -284,6 +278,7 @@ def build_report(kml_rel, styles, placemarks):
 # SVG rendering
 # --------------------------------------------------------------------------
 
+
 def _projection(bounds):
     """Return a lon/lat -> SVG coordinate mapper (north up, schematic)."""
     if bounds is None:
@@ -298,14 +293,8 @@ def _projection(bounds):
     lat_span = max_lat - min_lat
 
     def project(lon, lat):
-        if lon_span > 0:
-            x = PADDING + (lon - min_lon) / lon_span * usable_w
-        else:
-            x = CANVAS_WIDTH / 2
-        if lat_span > 0:
-            y = PADDING + (max_lat - lat) / lat_span * usable_h
-        else:
-            y = CANVAS_HEIGHT / 2
+        x = PADDING + (lon - min_lon) / lon_span * usable_w if lon_span > 0 else CANVAS_WIDTH / 2
+        y = PADDING + (max_lat - lat) / lat_span * usable_h if lat_span > 0 else CANVAS_HEIGHT / 2
         return x, y
 
     return project
@@ -377,7 +366,7 @@ def render_svg(document_name, document_description, styles, placemarks, bounds, 
             rings = [project(lon, lat) for ring in placemark["rings"] for lon, lat in ring["points"]]
             if rings:
                 attrs = (
-                    '    <polygon'
+                    "    <polygon"
                     f' fill="{fill or "none"}"'
                     + (f' fill-opacity="{fill_opacity:g}"' if fill and fill_opacity < 1.0 else "")
                     + f' stroke="{stroke}"'
@@ -386,9 +375,7 @@ def render_svg(document_name, document_description, styles, placemarks, bounds, 
                     + f' points="{" ".join(f"{x:.2f},{y:.2f}" for x, y in rings)}"/>'
                 )
                 parts.append(attrs)
-        anchor_points = placemark["coordinates"] or (
-            placemark["rings"][0]["points"] if placemark["rings"] else []
-        )
+        anchor_points = placemark["coordinates"] or (placemark["rings"][0]["points"] if placemark["rings"] else [])
         if placemark["name"] and anchor_points:
             anchor_lon, anchor_lat = _centroid(anchor_points)
             x, y, anchor = _anchor_for(*project(anchor_lon, anchor_lat))
@@ -412,6 +399,7 @@ def render_svg(document_name, document_description, styles, placemarks, bounds, 
 # Bundle assembly
 # --------------------------------------------------------------------------
 
+
 def build_bundle(out_dir, kml_path):
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -432,37 +420,31 @@ def build_bundle(out_dir, kml_path):
 
     contact_sheet = REPO_ROOT / "assets" / "erp-icons" / CONTACT_SHEET_NAME
     if not contact_sheet.is_file():
-        raise FileNotFoundError(
-            f"icon contact sheet not found: {contact_sheet} - run generate-erp-icons first"
-        )
+        raise FileNotFoundError(f"icon contact sheet not found: {contact_sheet} - run generate-erp-icons first")
 
     report = build_report(kml_rel, styles, placemarks)
-    svg = render_svg(
-        document_name, document_description, styles, placemarks, report["bounds"], source_rel=kml_rel
-    )
+    svg = render_svg(document_name, document_description, styles, placemarks, report["bounds"], source_rel=kml_rel)
     (out_dir / SVG_NAME).write_text(svg, encoding="utf-8")
-    (out_dir / REPORT_NAME).write_text(
-        json.dumps(report, indent=2) + "\n", encoding="utf-8"
-    )
+    (out_dir / REPORT_NAME).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     shutil.copyfile(contact_sheet, out_dir / CONTACT_SHEET_NAME)
 
     files = []
     for name in sorted([SVG_NAME, REPORT_NAME, CONTACT_SHEET_NAME]):
         data = (out_dir / name).read_bytes()
-        files.append({
-            "path": name,
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "bytes": len(data),
-        })
+        files.append(
+            {
+                "path": name,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "bytes": len(data),
+            }
+        )
     manifest = {
         "generator": "erpmap.preview",
         "generator_version": __version__,
         "source_kml": kml_rel,
         "files": files,
     }
-    (out_dir / MANIFEST_NAME).write_text(
-        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-    )
+    (out_dir / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
@@ -475,11 +457,13 @@ def main(argv=None):
         ),
     )
     cli.add_argument(
-        "--out", default=None,
+        "--out",
+        default=None,
         help=f"output directory (default: {DEFAULT_OUT}, gitignored)",
     )
     cli.add_argument(
-        "--kml", default=None,
+        "--kml",
+        default=None,
         help=f"KML to render (default: {DEFAULT_KML})",
     )
     args = cli.parse_args(argv)
@@ -488,9 +472,7 @@ def main(argv=None):
     kml_path = Path(args.kml) if args.kml else DEFAULT_KML
 
     manifest = build_bundle(out_dir, kml_path)
-    print(
-        f"Wrote preview bundle ({len(manifest['files'])} files + {MANIFEST_NAME}) to {out_dir}"
-    )
+    print(f"Wrote preview bundle ({len(manifest['files'])} files + {MANIFEST_NAME}) to {out_dir}")
 
 
 if __name__ == "__main__":

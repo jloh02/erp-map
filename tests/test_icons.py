@@ -8,11 +8,7 @@ from PIL import Image, ImageChops, ImageStat
 
 from erpmap import icons, paths
 
-ASSET_NAMES = sorted(
-    entry.name
-    for entry in (paths.REPO_ROOT / "assets" / "erp-icons").iterdir()
-    if entry.is_file()
-)
+ASSET_NAMES = sorted(entry.name for entry in (paths.REPO_ROOT / "assets" / "erp-icons").iterdir() if entry.is_file())
 
 # The committed PNGs are generated on the maintainer's macOS font stack. Other
 # machines (e.g. GitHub's macOS runners) render the same system font with

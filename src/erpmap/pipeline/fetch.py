@@ -35,6 +35,12 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _kind_of(name: str) -> str:
+    """Artefact kind for a pinned source: the data.gov.sg mirror is geojson,
+    every other pinned source is a zip."""
+    return "geojson" if name == "mirror_geojson" else "zip"
+
+
 def _validate_bytes(kind: str, data: bytes):
     if data[:4] == b"PK\x03\x04":
         return True, "zip magic ok"
@@ -69,7 +75,7 @@ def _fetch_mirror(url: str):
 
 def fetch_source(name: str, spec: dict):
     url = spec["url"]
-    kind = "geojson" if name == "mirror_geojson" else "zip"
+    kind = _kind_of(name)
     last_error = None
     for attempt in range(RETRIES):
         try:
@@ -92,11 +98,17 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--mode", choices=("check", "fetch", "offline"), default="check")
     ap.add_argument("--promote", action="store_true", help="accept new hashes into the pins file")
-    ap.add_argument("--seed", action="append", default=[], metavar="NAME=PATH",
-                    help="recover a broken source from a local copy (repeatable); hash-checked, promote still explicit")
+    ap.add_argument(
+        "--seed",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="recover a broken source from a local copy (repeatable); hash-checked, promote still explicit",
+    )
     args = ap.parse_args(argv)
 
-    pins = json.load(open(PINS_PATH, encoding="utf-8"))
+    with open(PINS_PATH, encoding="utf-8") as fh:
+        pins = json.load(fh)
     os.makedirs(CACHE_DIR, exist_ok=True)
     os.makedirs(os.path.dirname(LEDGER_PATH), exist_ok=True)
     results = {}
@@ -108,7 +120,8 @@ def main(argv=None):
                 results[name] = ("missing", "no cached copy")
                 loud = True
                 continue
-            data = open(path, "rb").read()
+            with open(path, "rb") as fh:
+                data = fh.read()
             digest = _sha256(data)
             results[name] = ("ok" if digest == spec.get("sha256") else "mismatch", digest)
             if digest != spec.get("sha256"):
@@ -118,9 +131,10 @@ def main(argv=None):
         for item in args.seed:
             nm, sep, path = item.partition("=")
             if nm == name and sep and os.path.exists(path):
-                seeded = open(path, "rb").read()
+                with open(path, "rb") as fh:
+                    seeded = fh.read()
         if seeded is not None:
-            ok_seed, reason = _validate_bytes(kind, seeded)
+            ok_seed, reason = _validate_bytes(_kind_of(name), seeded)
             if ok_seed:
                 got = {"bytes": seeded, "sha256": _sha256(seeded), "size": len(seeded)}
                 status = "ok" if got["sha256"] == spec.get("sha256") else "mismatch"
@@ -148,10 +162,18 @@ def main(argv=None):
     if args.promote or args.mode != "offline":
         with open(LEDGER_PATH, "a", encoding="utf-8") as fh:
             for name, (status, detail) in results.items():
-                fh.write(json.dumps({
-                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    "mode": args.mode, "source": name, "status": status, "detail": detail,
-                }) + "\n")
+                fh.write(
+                    json.dumps(
+                        {
+                            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            "mode": args.mode,
+                            "source": name,
+                            "status": status,
+                            "detail": detail,
+                        }
+                    )
+                    + "\n"
+                )
     if args.promote:
         with open(PINS_PATH, "w", encoding="utf-8") as fh:
             json.dump(pins, fh, indent=1)
