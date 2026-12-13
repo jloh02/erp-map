@@ -22,6 +22,8 @@ DESCRIPTION_KEY = "str:" + base64.b64encode(b"description").decode("ascii")
 RATE = re.compile(r"\$(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?")
 SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
 PAGE_DATA = re.compile(r"\b_pageData\s*=\s*(\{.*\})\s*;?\s*$", re.DOTALL)
+# Mutate protocol version used when a map omits its own (spike note §3.2).
+DEFAULT_PROTOCOL_VERSION = 1
 
 
 class MyMapsError(Exception):
@@ -64,6 +66,14 @@ def parse_editor(html, map_id):
         if metadata[0] != map_id or not isinstance(layers, list) or not isinstance(token, str) or not token:
             raise ValueError
 
+        # §3.2 (notes/research/mymaps-programmatic-write-spike-2026-12-13.md): request[2] = data[0][5][6], default 1.
+        try:
+            protocol_version = metadata[5][6]
+        except (IndexError, TypeError):
+            protocol_version = DEFAULT_PROTOCOL_VERSION
+        if not isinstance(protocol_version, int) or isinstance(protocol_version, bool):
+            raise ValueError
+
         result = []
         for layer in layers:
             markers = []
@@ -85,10 +95,10 @@ def parse_editor(html, map_id):
     except (KeyError, IndexError, TypeError, ValueError) as error:
         raise MyMapsError("My Maps returned a different map or an unsupported editor format.") from error
 
-    return result, token
+    return result, token, protocol_version
 
 
-def encode_field_write(map_id, layer_id, marker_id, key, text):
+def encode_field_write(map_id, layer_id, marker_id, key, text, protocol_version=DEFAULT_PROTOCOL_VERSION):
     attribute = [None] * 10
     attribute[4] = text
     attribute[7] = 1
@@ -100,7 +110,8 @@ def encode_field_write(map_id, layer_id, marker_id, key, text):
 
     request = [None] * 31
     request[0] = map_id
-    request[2] = 2
+    # Per-map protocol version derived by parse_editor, not a constant (spike note §3.2).
+    request[2] = protocol_version
     request[30] = [[map_id, None, None, None, [None, [marker], None, layer_id]]]
     return request
 
@@ -146,12 +157,12 @@ class MyMapsClient:
         return parse_editor(html, map_id)
 
     def set_rate(self, map_id, layer_id, marker_id, previous, target, apply=False):
-        layers, token = self.read(map_id)
+        layers, token, protocol_version = self.read(map_id)
         result = plan_rate_change(layers, layer_id, marker_id, previous, target)
         if not apply or result["status"] == "unchanged":
             return result
 
-        mutation = encode_field_write(map_id, layer_id, marker_id, RATE_KEY, target)
+        mutation = encode_field_write(map_id, layer_id, marker_id, RATE_KEY, target, protocol_version)
         self._request(
             "mutate?cid=mp&rt=j",
             {
@@ -159,14 +170,14 @@ class MyMapsClient:
                 "at": token,
             },
         )
-        updated_layers, _ = self.read(map_id)
+        updated_layers, _, _ = self.read(map_id)
         saved = find_marker(updated_layers, layer_id, marker_id)["rate"]
         if saved != target:
             raise MyMapsError(f"Readback returned {saved} instead of {target}. Check the editor before retrying.")
         return {**result, "rate": saved, "status": "updated"}
 
     def set_field(self, map_id, layer_id, marker_id, text, apply=False):
-        layers, token = self.read(map_id)
+        layers, token, protocol_version = self.read(map_id)
         actual = find_field_marker(layers, layer_id, marker_id)["description"]
         result = {
             "layer_id": layer_id,
@@ -179,7 +190,7 @@ class MyMapsClient:
         if not apply or result["status"] == "unchanged":
             return result
 
-        mutation = encode_field_write(map_id, layer_id, marker_id, DESCRIPTION_KEY, text)
+        mutation = encode_field_write(map_id, layer_id, marker_id, DESCRIPTION_KEY, text, protocol_version)
         self._request(
             "mutate?cid=mp&rt=j",
             {
@@ -187,7 +198,7 @@ class MyMapsClient:
                 "at": token,
             },
         )
-        updated_layers, _ = self.read(map_id)
+        updated_layers, _, _ = self.read(map_id)
         saved = find_field_marker(updated_layers, layer_id, marker_id)["description"]
         if saved != text:
             raise MyMapsError("Readback returned a different description. Check the editor before retrying.")

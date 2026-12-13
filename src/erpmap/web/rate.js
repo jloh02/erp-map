@@ -51,9 +51,16 @@ globalThis.erpMyMaps = (() => {
       throw new Error("The editor returned an unexpected map or data format.");
     }
 
+    // §3.2 (notes/research/mymaps-programmatic-write-spike-2026-12-13.md): request[2] = data[0][5][6], default 1.
+    const protocolVersion = metadata?.[5]?.[6] ?? 1;
+    if (typeof protocolVersion !== "number" || !Number.isInteger(protocolVersion)) {
+      throw new Error("The editor returned an unexpected map or data format.");
+    }
+
     return {
       mapId,
       xsrfToken,
+      protocolVersion,
       layers: layers.map((layer) => ({
         id: layer[0],
         name: layer[1],
@@ -80,7 +87,10 @@ globalThis.erpMyMaps = (() => {
     return marker;
   }
 
-  function fieldMutation(mapId, layerId, markerId, key, text) {
+  function fieldMutation(mapId, layerId, markerId, key, text, protocolVersion) {
+    if (!Number.isInteger(protocolVersion)) {
+      throw new Error("The mutate protocol version must be an integer read from the map.");
+    }
     const attribute = Array(10).fill(null);
     attribute[4] = text;
     attribute[7] = 1;
@@ -92,13 +102,13 @@ globalThis.erpMyMaps = (() => {
 
     const request = Array(31).fill(null);
     request[0] = mapId;
-    request[2] = 2;
+    request[2] = protocolVersion;
     request[30] = [[mapId, null, null, null, [null, [marker], null, layerId]]];
     return request;
   }
 
-  function rateMutation(mapId, layerId, markerId, rate) {
-    return fieldMutation(mapId, layerId, markerId, rateKey, rate);
+  function rateMutation(mapId, layerId, markerId, rate, protocolVersion) {
+    return fieldMutation(mapId, layerId, markerId, rateKey, rate, protocolVersion);
   }
 
   async function inspect() {
@@ -114,7 +124,7 @@ globalThis.erpMyMaps = (() => {
     }
 
     const url = editorUrl();
-    const { mapId, xsrfToken, layers } = await readMap(url);
+    const { mapId, xsrfToken, protocolVersion, layers } = await readMap(url);
     const marker = findMarker(layers, layerId, markerId);
     if (marker.rate === to) return { changed: false, marker };
     if (marker.rate !== from) throw new Error(`Expected ${from} but the marker has ${marker.rate}.`);
@@ -126,7 +136,7 @@ globalThis.erpMyMaps = (() => {
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
       body: new URLSearchParams({
-        "f.req": JSON.stringify(rateMutation(mapId, layerId, markerId, to)),
+        "f.req": JSON.stringify(rateMutation(mapId, layerId, markerId, to, protocolVersion)),
         at: xsrfToken,
       }),
     });
@@ -147,7 +157,7 @@ globalThis.erpMyMaps = (() => {
     }
 
     const url = editorUrl();
-    const { mapId, xsrfToken, layers } = await readMap(url);
+    const { mapId, xsrfToken, protocolVersion, layers } = await readMap(url);
     const marker = requireMarker(layers, layerId, markerId);
     if (marker[field] === text) return { changed: false, marker };
 
@@ -158,7 +168,7 @@ globalThis.erpMyMaps = (() => {
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
       body: new URLSearchParams({
-        "f.req": JSON.stringify(fieldMutation(mapId, layerId, markerId, key, text)),
+        "f.req": JSON.stringify(fieldMutation(mapId, layerId, markerId, key, text, protocolVersion)),
         at: xsrfToken,
       }),
     });
