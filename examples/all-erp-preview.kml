@@ -1,0 +1,807 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>All ERP gantries | [ERP] badge preview (rates 2026-11-23)</name>
+    <description>All-ERP product preview: every ERP gantry the verified data can place, shown as the [ERP] badge (blue-and-white badge, upright ERP label, white arrow along the assumed travel direction). Placed: 50 of 78 rates-spine gantries with verified geometry (rates effective 2026-11-23). Not placed (no verified geometry): 28 spine ids (23 unmatched/ambiguous per the join rules, 5 crosswalk-matched without attached geometry). They are reported in the gap report, never guessed onto the map. Icon bearings are an unverified preview default: travel assumed perpendicular to the transverse gantry line; see each placemark description. Geometry reproduced from the LTA DataMall static 'ERP Gantry' dataset (line geometry, SVY21, September 2026) and the data.gov.sg 'LTA Gantry (GEOJSON)' mirror. Public data, free for third-party use under LTA's DataMall Terms of Use; re-use attributed to LTA. Gantry placement is deterministic from the pinned inputs; the spine (rates) expires with the gantries on 1 Jan 2027 (ERP 2 / GNSS).</description>
+    <Placemark>
+      <name>1 · Victoria Street</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ne.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8557521453755,1.300403541120465</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>2 · Nicoll Highway</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.861945090353,1.29963288208825</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>3 · Eu Tong Sen Street</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 38.580 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ne.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.840280465734,1.2806966187467852</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>4 · Orchard Link</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ssw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.834937035313,1.30064213580579</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>5 · Lim Teck Kim Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-e.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8418669764725,1.27346744513464</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>6 · Anson Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8444154014385,1.2733070765438699</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>7 · Tanjong Pagar Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.001 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ssw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8430986052695,1.273002493584775</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>10 · Queen Street</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.85494803279849,1.301291180354095</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>11 · North Bridge Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.856457344742,1.2996208943171448</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>12 · Oxley Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ssw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.84138304888401,1.299254289709035</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>13 · Orchard Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ese.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.832239611045,1.3047951261234</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>14 · Orchard Turn</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.83263980792199,1.30352569340042</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>15 · Killiney Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.83983073443,1.29951352901979</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>16 · Beach Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8576919526555,1.297948984016325</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>17 · Temasek Boulevard</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.85968708427549,1.29599773458414</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>18 · Republic Boulevard</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.001 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sse.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.862405846217,1.29621663687633</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>19 · Havelock Road/Clemenceau Ave</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wnw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8415906348155,1.28844088639686</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>20 · Havelock Road/CTE Exit</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-e.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8427205746595,1.28780232443872</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>21 · Buyong Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ssw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.84319356591999,1.30056833614329</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>22 · Kramat Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wnw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.84198743610949,1.3016215077529552</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>24 · Merchant Road/Clemenceau Ave</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ese.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8423969421645,1.29004842701061</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>25 · Merchant Road/CTE Exit</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-se.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.84441654761301,1.2886991034256101</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>26 · Clemenceau Ave</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-n.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.84371145771351,1.29770343525795</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>27 · Cairnhill Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wsw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8376474018475,1.3056978785381</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>29 · Slip Road from Westbound MCE towards Maxwell Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-nw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.85007079209,1.27464482542659</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>34 · CTE after Braddell Road, Serangoon Road, and Balestier slip</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-07:30; S$0.50 07:30-07:35; S$1.00 07:35-08:00; S$2.00 08:00-08:05; S$3.00 08:05-08:30; S$3.50 08:30-08:35; S$4.00 08:35-08:55; S$3.50 08:55-09:00; S$3.00 09:00-09:25; S$2.50 09:25-09:30; S$2.00 09:30-09:55; S$1.00 09:55-10:00; S$0.00 17:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wsw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.85164163441601,1.31835646113008</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>36 · AYE between Portsdown Road and Alexandra</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-08:00; S$0.50 08:00-08:05; S$1.00 08:05-08:30; S$1.50 08:30-08:35; S$2.00 08:35-08:55; S$1.00 08:55-09:00; S$0.00 09:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wnw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.7968017433275,1.2867433824907</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>37 · PIE eastbound after Adam Road and Mount Pleasant slip road into the</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-07:30; S$1.00 07:30-07:35; S$2.00 07:35-07:55; S$1.50 07:55-08:00; S$1.00 08:00-08:55; S$0.50 08:55-09:00; S$0.00 09:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wnw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8199012553345,1.33068386365697</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>38 · PIE eastbound after Adam Road and Mount Pleasant slip road into the</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-07:30; S$1.00 07:30-07:35; S$2.00 07:35-07:55; S$1.50 07:55-08:00; S$1.00 08:00-08:55; S$0.50 08:55-09:00; S$0.00 09:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wnw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.828317450863,1.327605041705905</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>39 · Thomson after Toa Payoh Rise</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ssw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.837206106279,1.336294095794445</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>40 · Bendemeer Woodsville Interchange,</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-nne.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.868467074657,1.32724731710542</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>43 · Dunearn eastbound after Dunkirk Avenue</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wnw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.82363612294151,1.3215769293026902</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>44 · Dunearn eastbound after Dunkirk Avenue</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wnw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8253028416635,1.32113521149354</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>47 · 47,49</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-se.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.847993343368,1.2980250548867551</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>48 · 48</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-w.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8480646397905,1.2987374565247398</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>49 · 47,49</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-se.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8463928197355,1.2977326599671248</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>57 · Kallang Bahru from PIE</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ene.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.872835542726,1.321940695911445</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>58 · Geylang Bahru westbound after Geylang Bahru Terrace</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sse.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.87176263751451,1.3201484212381849</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>59 · Upper Boon Keng Road near Lorong 1 Geylang</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wsw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8706118739245,1.31366489294666</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>60 · 60,63,66</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8475978174935,1.28938974641223</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>61 · 61,62,64,69</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8477121520965,1.289260057132235</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>62 · 61,62,64,69</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.84896223416851,1.28853998764416</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>63 · 60,63,66</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ssw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.853586929442,1.28596157996833</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>64 · 61,62,64,69</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ssw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8537863702645,1.28595913432209</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>65 · PIE westbound before Eunos Link</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-08:00; S$0.50 08:00-08:05; S$1.00 08:05-08:30; S$1.50 08:30-08:35; S$2.00 08:35-08:55; S$1.50 08:55-09:00; S$1.00 09:00-09:25; S$0.50 09:25-09:30; S$0.00 09:30-19:30
+position: verified (auto, 0.002 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wsw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.9116315405395,1.32856402783657</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>80 · KPE slip road citybound ECP</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-wsw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.87538192551901,1.2938771810989298</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>90 · MCE Westbound before exit to Central Boulevard and before exit to Maxwell Rd</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8670344118175,1.2749906876796349</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>91 · MCE Westbound before exit to Central Boulevard and before exit to Maxwell Rd</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ese.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8566570544745,1.270653664061685</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>92 · MCE eastbound after entry from Maxwell Road, on slip road after Marina Boulevard</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-sw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8657733076715,1.274653001037785</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>93 · MCE eastbound after entry from Maxwell Road, on slip road after Marina Boulevard</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (auto, 0.000 m)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-ese.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.8564955760625,1.271051615939495</coordinates>
+      </Point>
+    </Placemark>
+  </Document>
+</kml>

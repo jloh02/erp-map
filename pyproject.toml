@@ -22,6 +22,7 @@ erp-join = "erpmap.pipeline.join:main"
 erp-curate = "erpmap.pipeline.curate:main"
 erp-validate = "erpmap.pipeline.validate:main"
 erp-pdf-rates = "erpmap.pipeline.pdf_rates:main"
+erp-preview-map = "erpmap.pipeline.preview_map:main"
 generate-erp-icons = "erpmap.icons:main"
 
 [tool.setuptools.packages.find]
