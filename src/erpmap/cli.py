@@ -139,7 +139,7 @@ def main():
                 raise MyMapsError("An editor session is required for writes. Supply --browser or --cookies.")
             client = MyMapsClient(load_cookie_jar(args.cookies))
             if args.command == "inspect":
-                layers, _ = client.read(args.map_id)
+                layers, _, _ = client.read(args.map_id)
                 result = {"map_id": args.map_id, "layers": layers}
             elif args.command == "set-field":
                 result = client.set_field(args.map_id, args.layer, args.marker, args.text, args.apply)
