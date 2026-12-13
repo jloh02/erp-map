@@ -11,7 +11,7 @@ python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-This provides the `erpmap` CLI (also runnable as `python3 -m erpmap`), the pipeline commands (`erp-fetch`, `erp-join`, `erp-curate`, `erp-validate`, `erp-pdf-rates`) and `generate-erp-icons`. Pillow is pinned exactly because the committed icons are only byte-reproducible with the pinned release.
+This provides the `erpmap` CLI (also runnable as `python3 -m erpmap`), the pipeline commands (`erp-fetch`, `erp-join`, `erp-curate`, `erp-validate`, `erp-pdf-rates`, `erp-preview-map`) and `generate-erp-icons`. Pillow is pinned exactly because the committed icons are only byte-reproducible with the pinned release.
 
 ## My Maps prototype
 
@@ -66,6 +66,10 @@ erp-validate
 ```
 
 Fetched artefacts and validation reports are cached under `cache/` (regenerable, gitignored). Match rules live in [docs/erp-join-rules.md](docs/erp-join-rules.md); the rates spine expires with the gantries on 1 Jan 2027 (ERP 2 / GNSS).
+
+## All-ERP preview map
+
+[examples/all-erp-preview.kml](examples/all-erp-preview.kml) previews the product at scale: one [ERP] badge marker (blue-and-white badge, upright "ERP" label, white arrow along the assumed travel direction) per rates-spine gantry with verified geometry, placed at the midpoint of its gantry line, with the rate schedule and position evidence in each placemark. Regenerate it with `erp-preview-map` (deterministic; spine ids without verified geometry are never placed — they go to a local gap report under `notes/research/`, gitignored). To preview in Google My Maps, import the KML via **Create map > Import** in a map you own — the import is a separate manual step and nothing here touches a live map. Icon bearings are an unverified preview default (travel assumed perpendicular to the transverse gantry line); see the module docstring in `src/erpmap/pipeline/preview_map.py`.
 
 ## Tests
 
