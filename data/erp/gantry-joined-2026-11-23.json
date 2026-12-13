@@ -19231,7 +19231,7 @@
     "attribution": "Geometry reproduced from the LTA DataMall static 'ERP Gantry' dataset (line geometry, SVY21, September 2026) and the data.gov.sg 'LTA Gantry (GEOJSON)' mirror. Public data, free for third-party use under LTA's DataMall Terms of Use; re-use attributed to LTA. Gantry placement is deterministic from the pinned inputs; the spine (rates) expires with the gantries on 1 Jan 2027 (ERP 2 / GNSS).",
     "dataset": "LTA ERP Rates (1PCU base-rate table)",
     "effective_date": "2026-11-23",
-    "match_rules": "notes/erp-join-rules.md rules 1-4 (threshold 40.0 m, tie window 1.0 m)",
+    "match_rules": "docs/erp-join-rules.md rules 1-4 (threshold 40.0 m, tie window 1.0 m)",
     "pin": {
       "crosswalk_hash": "ed1fe1d99a8ec15fc66bcbfcf833203e31392c4b7f3802da14a557b8a3c491cd",
       "geometry_hash": "4a2758fb259f6407d92c2550fe83db484548a0e99c8518f73f878b83cc41c776",
@@ -19652,7 +19652,16 @@
     {
       "distance_m": null,
       "gantry_id": 23,
-      "geometry": null,
+      "geometry": [
+        [
+          103.84404686349544,
+          1.2929586239960704
+        ],
+        [
+          103.8439907635718,
+          1.292882068841896
+        ]
+      ],
       "location": "River Valley Road",
       "match_source": "crosswalk",
       "shp_record": 732,
@@ -19776,7 +19785,16 @@
     {
       "distance_m": null,
       "gantry_id": 30,
-      "geometry": null,
+      "geometry": [
+        [
+          103.86160271912456,
+          1.2840347562176826
+        ],
+        [
+          103.86150574087426,
+          1.2840538538632462
+        ]
+      ],
       "location": "ECP \\(City\\)",
       "match_source": "crosswalk",
       "shp_record": 152,
@@ -19796,7 +19814,16 @@
     {
       "distance_m": 0.0,
       "gantry_id": 32,
-      "geometry": null,
+      "geometry": [
+        [
+          103.8705749643445,
+          1.3263921970628811
+        ],
+        [
+          103.87043690832003,
+          1.326249806964268
+        ]
+      ],
       "location": "PIE after Kallang Bahru exit, PIE Slip Road Bendeemer Rd",
       "match_source": "crosswalk",
       "shp_record": 543,
@@ -20016,7 +20043,16 @@
     {
       "distance_m": 0.0,
       "gantry_id": 45,
-      "geometry": null,
+      "geometry": [
+        [
+          103.87043368517926,
+          1.3262480498327311
+        ],
+        [
+          103.87037873330618,
+          1.3261956165134996
+        ]
+      ],
       "location": "PIE after Kallang Bahru exit, PIE Slip Road Bendeemer Rd",
       "match_source": "crosswalk",
       "shp_record": 544,
@@ -20362,7 +20398,16 @@
     {
       "distance_m": null,
       "gantry_id": 67,
-      "geometry": null,
+      "geometry": [
+        [
+          103.86192525302478,
+          1.3331201047763506
+        ],
+        [
+          103.86178207596389,
+          1.3331887612758477
+        ]
+      ],
       "location": "CTE between PIE and Braddell Road, PIE to Braddell",
       "match_source": "crosswalk",
       "shp_record": 663,

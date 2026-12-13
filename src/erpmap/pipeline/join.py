@@ -19,7 +19,9 @@ Match rules (deterministic, in order - see docs/erp-join-rules.md):
      crosswalk seed.
   4. Committed crosswalk rows are re-validated every run against the current
      geometry: the stored distance is recomputed and a drift over 40 m flags the
-     row ``stale`` (treated as unplaced until re-reviewed).
+     row ``stale`` (treated as unplaced until re-reviewed). A row that survives
+     re-validation attaches its record's geometry to the spine row, exactly as
+     an auto match does.
 
 Standard library only. Deterministic: same pinned inputs + same committed
 crosswalk -> byte-identical outputs.
@@ -508,7 +510,11 @@ class Joiner:
                     )
                     continue
                 statuses[MATCHED] += 1
-                row = self._row(gid, location, MATCHED, "crosswalk", recomputed, cw["shp_record"], None)
+                # The attached record's coordinates go onto the spine row exactly
+                # as an auto match gets them: the archive excludes spine-attached
+                # records, so this row is the only published copy of the geometry.
+                geometry = self._shp_by_no.get(cw["shp_record"])
+                row = self._row(gid, location, MATCHED, "crosswalk", recomputed, cw["shp_record"], geometry)
                 spine_rows.append(row)
                 if recomputed is not None:
                     matched_samples.append(row)
