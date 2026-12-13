@@ -22,7 +22,8 @@ presence). Unmatched rows are reported, never guessed.
 4. **Crosswalk re-validation.** Committed crosswalk rows are re-validated
    every run against the current geometry: the stored distance is recomputed
    and a drift over 40 m flags the row `stale` (treated as `unplaced` until
-   re-reviewed).
+   re-reviewed). A row that survives re-validation attaches its shapefile
+   record's geometry to the spine row, exactly as an auto match does.
 
 Rule constants: match threshold 40 m, tie window 1 m. Committed crosswalk
 file: `data/erp/crosswalk.csv` (human-curated `evidence` and `reviewed_on`

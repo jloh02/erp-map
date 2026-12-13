@@ -2,7 +2,7 @@
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
     <name>All ERP gantries | [ERP] badge preview (rates 2026-11-23)</name>
-    <description>All-ERP product preview: every ERP gantry the verified data can place, shown as the [ERP] badge (blue-and-white badge, upright ERP label, white arrow along the assumed travel direction). Placed: 50 of 78 rates-spine gantries with verified geometry (rates effective 2026-11-23). Not placed (no verified geometry): 28 spine ids (23 unmatched/ambiguous per the join rules, 5 crosswalk-matched without attached geometry). They are reported in the gap report, never guessed onto the map. Icon bearings are an unverified preview default: travel assumed perpendicular to the transverse gantry line; see each placemark description. Geometry reproduced from the LTA DataMall static 'ERP Gantry' dataset (line geometry, SVY21, September 2026) and the data.gov.sg 'LTA Gantry (GEOJSON)' mirror. Public data, free for third-party use under LTA's DataMall Terms of Use; re-use attributed to LTA. Gantry placement is deterministic from the pinned inputs; the spine (rates) expires with the gantries on 1 Jan 2027 (ERP 2 / GNSS).</description>
+    <description>All-ERP product preview: every ERP gantry the verified data can place, shown as the [ERP] badge (blue-and-white badge, upright ERP label, white arrow along the assumed travel direction). Placed: 55 of 78 rates-spine gantries with verified geometry (rates effective 2026-11-23). Not placed (no verified geometry): 23 spine ids (23 unmatched/ambiguous per the join rules, 0 crosswalk-matched without attached geometry). They are reported in the gap report, never guessed onto the map. Icon bearings are an unverified preview default: travel assumed perpendicular to the transverse gantry line; see each placemark description. Geometry reproduced from the LTA DataMall static 'ERP Gantry' dataset (line geometry, SVY21, September 2026) and the data.gov.sg 'LTA Gantry (GEOJSON)' mirror. Public data, free for third-party use under LTA's DataMall Terms of Use; re-use attributed to LTA. Gantry placement is deterministic from the pinned inputs; the spine (rates) expires with the gantries on 1 Jan 2027 (ERP 2 / GNSS).</description>
     <Placemark>
       <name>1 · Victoria Street</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
@@ -324,6 +324,22 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Point>
     </Placemark>
     <Placemark>
+      <name>23 · River Valley Road</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
+position: verified (crosswalk, record 732)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-nw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.84401881353361,1.2929203464189833</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
       <name>24 · Merchant Road/Clemenceau Ave</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
 position: verified (auto, 0.000 m)
@@ -401,6 +417,38 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Style>
       <Point>
         <coordinates>103.85007079209,1.27464482542659</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>30 · ECP \(City\)</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-19:30
+position: verified (crosswalk, record 152)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-n.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.86155422999941,1.2840443050404644</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>32 · PIE after Kallang Bahru exit, PIE Slip Road Bendeemer Rd</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-07:30; S$0.50 07:30-07:35; S$1.00 07:35-08:00; S$1.50 08:00-08:05; S$2.00 08:05-08:30; S$3.00 08:30-08:35; S$4.00 08:35-08:55; S$3.00 08:55-09:00; S$2.00 09:00-09:25; S$1.50 09:25-09:30; S$1.00 09:30-09:55; S$0.50 09:55-10:00; S$0.00 17:00-19:30
+position: verified (crosswalk, record 543)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-nw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.87050593633226,1.3263210020135747</coordinates>
       </Point>
     </Placemark>
     <Placemark>
@@ -529,6 +577,22 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Style>
       <Point>
         <coordinates>103.8253028416635,1.32113521149354</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>45 · PIE after Kallang Bahru exit, PIE Slip Road Bendeemer Rd</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-07:30; S$0.50 07:30-07:35; S$1.00 07:35-08:00; S$1.50 08:00-08:05; S$2.00 08:05-08:30; S$3.00 08:30-08:35; S$4.00 08:35-08:55; S$3.00 08:55-09:00; S$2.00 09:00-09:25; S$1.50 09:25-09:30; S$1.00 09:30-09:55; S$0.50 09:55-10:00; S$0.00 17:00-19:30
+position: verified (crosswalk, record 544)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-nw.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.87040620924273,1.3262218331731153</coordinates>
       </Point>
     </Placemark>
     <Placemark>
@@ -721,6 +785,22 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Style>
       <Point>
         <coordinates>103.9116315405395,1.32856402783657</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>67 · CTE between PIE and Braddell Road, PIE to Braddell</name>
+      <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 07:00-17:30; S$2.00 17:30-17:35; S$4.00 17:35-17:55; S$3.50 17:55-18:00; S$3.00 18:00-18:55; S$2.50 18:55-19:00; S$2.00 19:00-19:25; S$1.00 19:25-19:30
+position: verified (crosswalk, record 663)
+Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
+      <Style>
+        <IconStyle>
+          <Icon>
+            <href>https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/erp-arrow-nne.png</href>
+          </Icon>
+        </IconStyle>
+      </Style>
+      <Point>
+        <coordinates>103.86185366449433,1.3331544330260992</coordinates>
       </Point>
     </Placemark>
     <Placemark>
