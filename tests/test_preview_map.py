@@ -51,9 +51,19 @@ def load_json(path):
 
 def expected_split():
     """(placed, gaps) derived from the committed joined data."""
-    spine = load_json(JOINED)["spine"]
+    joined = load_json(JOINED)
+    spine = joined["spine"]
+    archive = {rec.get("shp_record"): rec.get("coordinates") for rec in joined.get("archive") or []}
+
+    def resolvable(row):
+        if row.get("geometry"):
+            return row["geometry"]
+        if row.get("status") == "matched" and row.get("match_source") == "crosswalk":
+            return archive.get(row.get("shp_record"))
+        return None
+
     placed = sorted(
-        (row for row in spine if row["status"] == "matched" and row.get("geometry")),
+        (row for row in spine if row["status"] == "matched" and resolvable(row)),
         key=lambda row: row["gantry_id"],
     )
     placed_ids = {row["gantry_id"] for row in placed}
@@ -197,7 +207,9 @@ class PreviewMapTests(unittest.TestCase):
             if max(float(slot["base_rate"]) for slot in rates[str(row["gantry_id"])]["schedule"]) > 0.0
         )
         runs = merged_runs(rates[str(known["gantry_id"])]["schedule"])
-        expected_summary = "weekdays 1PCU rates (effective 2026-11-23): " + "; ".join(
+        entry = rates[str(known["gantry_id"])]
+        effective_date = load_json(JOINED)["metadata"]["effective_date"]
+        expected_summary = f"{entry['day_type']} 1PCU rates (effective {effective_date}): " + "; ".join(
             f"S${rate:.2f} {start}-{end}" for rate, start, end in runs
         )
         description = by_id[known["gantry_id"]]["description"]

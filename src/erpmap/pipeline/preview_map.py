@@ -152,6 +152,8 @@ def rate_summary(entry, effective_date) -> str:
 
 def position_line(row) -> str:
     source = row.get("match_source") or "?"
+    if source == "crosswalk":
+        return f"position: verified (crosswalk, record {row.get('shp_record')})"
     distance = row.get("distance_m")
     if distance is None:
         return f"position: verified ({source})"
@@ -164,8 +166,10 @@ def gap_reason(row) -> str:
     source = row.get("match_source") or ""
     if status == MATCHED:
         record = row.get("shp_record")
-        tail = f" (shapefile record {record})" if record is not None else ""
-        return f"matched via crosswalk{tail} but no geometry attached to the join row; not placed"
+        return (
+            f"crosswalk-approved (shapefile record {record}) but the published joined "
+            "data does not embed that record's geometry (join-stage gap); not placed"
+        )
     if status == "unplaced":
         return f"no gantry line within the {MATCH_THRESHOLD_M:g} m match threshold; unplaced"
     if status == "ambiguous":
@@ -179,9 +183,34 @@ def gap_reason(row) -> str:
     return f"join status {status}; not placed"
 
 
-def split_rows(spine):
-    """(placed, gaps): matched rows with geometry vs every spine row without."""
-    placed = [r for r in spine if r["status"] == MATCHED and r.get("geometry")]
+def archive_geometry_map(joined) -> dict:
+    """shp_record -> coordinates, so crosswalk-approved rows can resolve geometry."""
+    out = {}
+    for rec in joined.get("archive") or []:
+        record = rec.get("shp_record")
+        coords = rec.get("coordinates")
+        if record is not None and coords:
+            out[record] = coords
+    return out
+
+
+def resolve_geometry(row, archive_map):
+    """Verified geometry for a spine row: attached, else crosswalk record lookup."""
+    geom = row.get("geometry")
+    if geom:
+        return geom
+    if row.get("status") == MATCHED and row.get("match_source") == "crosswalk":
+        return archive_map.get(row.get("shp_record"))
+    return None
+
+
+def split_rows(spine, archive_map):
+    """(placed, gaps): matched rows with resolvable geometry vs every other spine row."""
+    placed = []
+    for row in spine:
+        geom = resolve_geometry(row, archive_map) if row["status"] == MATCHED else None
+        if geom:
+            placed.append({**row, "geometry": geom})
     placed_ids = {r["gantry_id"] for r in placed}
     gaps = [r for r in spine if r["gantry_id"] not in placed_ids]
     placed.sort(key=lambda r: r["gantry_id"])
@@ -308,6 +337,14 @@ def _load_json(path: Path):
         return json.load(fh)
 
 
+def _display_path(path: Path) -> str:
+    """Repo-relative when possible: never print home-directory paths."""
+    try:
+        return str(path.resolve().relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="erp-preview-map",
@@ -344,7 +381,7 @@ def main(argv=None):
         raise SystemExit("fatal: joined spine is empty")
     rates_by_id = {int(gid): entry for gid, entry in rates_data["gantries"].items()}
 
-    placed, gaps = split_rows(spine)
+    placed, gaps = split_rows(spine, archive_geometry_map(joined))
     attribution = joined["metadata"].get("attribution", "")
 
     kml = build_kml(placed, gaps, rates_by_id, icons, effective_date, attribution)
@@ -361,8 +398,8 @@ def main(argv=None):
     print(f"erp-preview-map: placed={len(placed)} gaps={len(gaps)} spine={len(spine)}")
     for row in gaps:
         print(f"gap: {row['gantry_id']} | {row['location']} | {gap_reason(row)}")
-    print(f"wrote {out_path}")
-    print(f"wrote {gaps_path}")
+    print(f"wrote {_display_path(out_path)}")
+    print(f"wrote {_display_path(gaps_path)}")
 
 
 if __name__ == "__main__":
