@@ -9,6 +9,10 @@ Use a **transverse gate** from edge to edge of the charged carriageway and a **s
 | Pin | A compact, tappable overview marker | The icon can obscure a median or ramp and cannot show lane coverage. |
 | Area box | An area of interest | A fill can imply that the whole area is charged, including nearby or vertically overlapping roads. |
 
+## Representation options
+
+Design-test round (December 2026): four ways to draw a gantry on My Maps, side by side on a local test map (`cache/representations-test.kml`, untracked; the plate icons are committed under `assets/erp-icons/`). **V1** small directionless plate (96x36: upright ERP with white bars between the letters, no arrow) at each gantry midpoint; **V2** the shapefile transverse line alone (ERP blue #1967D2, width 4); **V3** the line stroke plus the 64x24 plate offset ~15 m perpendicular; **V4** the clog reference — the current 384x100 plate plus a directional badge at the same gantries. Icon pixels are zoom-independent, so what shrinks with zoom is the ground footprint: at zoom 17 near Singapore the 384x100 plate spans ~460 m and buries dense road networks, 96x36 ~115 m, 64x24 ~76 m, and the bare line only its ~10-20 m physical length. Direction stays in the gate title, so the arrow is dropped; choose after eyeballing plate legibility at zoom 16/17/18 and line-stroke visibility.
+
 ## Placing the mark
 
 - Start with LTA’s gantry or charging-location ID and direction, then verify the crossing and served lanes against current road alignment and signs. DataMall’s September 2026 gantry dataset represents physical structures as lines across carriageways. The rate table also groups some IDs under one rate column. Verify each physical crossing separately. [LTA DataMall](https://datamall.lta.gov.sg/content/datamall/en/static-data.html) · [LTA rate table](https://onemotoring.lta.gov.sg/content/dam/onemotoring/Driving/ERP/ERP_rates_tables/2026.11.21-ERP%20Rates_23%20Nov%20to%2031%20Dec%202026.pdf)
