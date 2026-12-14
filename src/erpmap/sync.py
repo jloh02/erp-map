@@ -262,19 +262,18 @@ def features_from_kml(
             if len(coords) < 2:
                 raise SyncError(f"placemark {name!r}: LineString needs at least two vertices")
             kind = "line"
-            lon = lat = None
+            coords_point = None
             vertices = tuple((float(pair.split(",")[0]), float(pair.split(",")[1])) for pair in coords)
         else:
             kind = "point"
             vertices = None
             pair = (point.findtext(f"{{{KML_NS}}}coordinates") or "").split()[0]
-            lon, lat = float(pair.split(",")[0]), float(pair.split(",")[1])
+            coords_point = (float(pair.split(",")[0]), float(pair.split(",")[1]))
         href = placemark.findtext(f"{{{KML_NS}}}Style/{{{KML_NS}}}IconStyle/{{{KML_NS}}}Icon/{{{KML_NS}}}href")
-        icon = None
-        if href:
-            icon = IconSpec.from_png(resolve_icon_bytes(href.strip()), href.strip(), icon_scale, icon_anchor)
-        records.append((name, kind, (lon, lat), vertices, description, icon))
+        records.append((name, kind, coords_point, vertices, description, href.strip() if href else None))
 
+    # The --allow-lines gate fires BEFORE any icon I/O (git/network): a
+    # refused spec must never reach out to fetch anything.
     line_names = [r[0] for r in records if r[1] == "line"]
     if line_names and not allow_lines:
         raise SyncError(
@@ -284,14 +283,17 @@ def features_from_kml(
 
     ids = _unique_ids([r[0] or "placemark" for r in records])
     features = []
-    for feature_id, (name, kind, point, vertices, description, icon) in zip(ids, records, strict=True):
+    for feature_id, (name, kind, coords_point, vertices, description, href) in zip(ids, records, strict=True):
+        icon = None
+        if href:
+            icon = IconSpec.from_png(resolve_icon_bytes(href), href, icon_scale, icon_anchor)
         features.append(
             Feature(
                 id=feature_id,
                 kind=kind,
                 name=name,
                 description=description,
-                point=point,
+                point=coords_point,
                 line=vertices,
                 icon=icon,
             )

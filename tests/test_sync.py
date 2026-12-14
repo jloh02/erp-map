@@ -204,6 +204,7 @@ class KmlSpecTests(unittest.TestCase):
         self.assertIsNotNone(point.icon)
         self.assertEqual(point.icon.anchor, (0, 0))  # 1x1 fixture png -> center
         self.assertEqual(line.kind, "line")
+        self.assertIsNone(line.point)  # lines carry vertices only
         self.assertEqual(line.line, ((103.8484475, 1.3029581), (103.8483524, 1.3030418)))
         self.assertEqual(dup.id, "v1-1-victoria-street-2")  # deterministic dedup
         self.assertEqual(len({f.id for f in features}), 3)
