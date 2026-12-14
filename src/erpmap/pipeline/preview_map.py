@@ -7,7 +7,9 @@ Reads the committed join and rates outputs and the icon manifest:
 - ``data/erp/gantry-joined-2026-11-23.json`` - rates spine with match status
   and attached gantry-line geometry (rules: docs/erp-join-rules.md)
 - ``data/erp/gantry-rates-2026-11-23.json`` - per-gantry rate schedules
-- ``assets/erp-icons/manifest.json`` - the 16 compass [ERP] badge icons
+- ``assets/erp-icons/manifest.json`` - the 16 compass [ERP] badge icons (the
+  manifest also catalogs the directionless sign-plate variants, which carry
+  no bearing; placement selects only the bearing-carrying badge entries)
 
 Writes:
 
@@ -375,6 +377,11 @@ def main(argv=None):
         )
     if not isinstance(icons, list) or not icons:
         raise SystemExit("fatal: icon manifest is empty or malformed")
+    # The manifest also catalogs the directionless sign-plate variants (no
+    # bearing); badge placement selects only the directional entries.
+    icons = [entry for entry in icons if "bearing_degrees" in entry]
+    if not icons:
+        raise SystemExit("fatal: icon manifest has no directional badge entries")
 
     spine = joined["spine"]
     if not spine:

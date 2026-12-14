@@ -179,7 +179,9 @@ class PreviewMapTests(unittest.TestCase):
                 self.assertEqual(placemark["coordinates"], expected)
 
     def test_icon_hrefs_exist_and_match_manifest_bucket(self):
-        icons = load_json(MANIFEST)
+        # The manifest also catalogs the directionless sign-plate variants;
+        # placement uses only the bearing-carrying directional entries.
+        icons = [entry for entry in load_json(MANIFEST) if "bearing_degrees" in entry]
         self.assertEqual(len(icons), 16)
         by_filename = {Path(entry["file"]).name: entry for entry in icons}
         placed, _ = expected_split()

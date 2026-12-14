@@ -94,5 +94,23 @@
     "compass": "NNW",
     "bearing_degrees": 337.5,
     "note": "Arrow points along the charged carriageway travel direction; 0 is north/up-map."
+  },
+  {
+    "file": "assets/erp-icons/erp-sign-plate.png",
+    "width_px": 384,
+    "height_px": 100,
+    "note": "Wide reference sign plate (384x100): the original gantry-plate look; spans ~460 m of ground at zoom 17, so dense clusters clog (design test)."
+  },
+  {
+    "file": "assets/erp-icons/erp-plate-96x36.png",
+    "width_px": 96,
+    "height_px": 36,
+    "note": "Small directionless sign plate (96x36): no arrow; candidate for dense gantry clusters (see docs/directional-gantries.md, representation options)."
+  },
+  {
+    "file": "assets/erp-icons/erp-plate-64x24.png",
+    "width_px": 64,
+    "height_px": 24,
+    "note": "Smallest directionless sign plate (64x24): no arrow; candidate for dense gantry clusters (see docs/directional-gantries.md, representation options)."
   }
 ]

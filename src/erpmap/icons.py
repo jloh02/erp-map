@@ -1,13 +1,18 @@
-"""Generate the 16 directional ERP badge icons used by the gantry prototype.
+"""Generate the ERP icon set: 16 directional badges plus sign-plate variants.
 
-Each icon is a blue-and-white rounded badge with upright "ERP" text and a
-white arrow pointing along one of 16 compass bearings (22.5 degrees apart,
-0 = north/upstream).
+The directional badges are blue-and-white rounded badges with upright "ERP"
+text and a white arrow pointing along one of 16 compass bearings (22.5
+degrees apart, 0 = north/upstream). The sign-plate variants reproduce the
+gantry sign-plate look - a blue plate with upright white "ERP" and white
+bars between the letters, no arrow - at three natural sizes: the wide
+384x100 reference plate and the smaller directionless 96x36 / 64x24
+candidates for dense gantry clusters.
 
     generate-erp-icons
 
-Writes assets/erp-icons/erp-arrow-<compass>.png plus manifest.json and a
-contact-sheet.png preview. Deterministic; no network access.
+Writes assets/erp-icons/: the 16 erp-arrow-<compass>.png badges, the
+sign-plate PNGs, manifest.json and a contact-sheet.png preview.
+Deterministic; no network access.
 """
 
 import argparse
@@ -118,11 +123,51 @@ PLATE_BLUE = (43, 87, 154, 255)  # sign blue of the reference gantry plate
 PLATE_W, PLATE_H = 384, 100
 PLATE_FONT = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 
+# Directionless plate variants: the same sign-plate look without the arrow,
+# at smaller natural sizes so one plate per gantry does not clog dense areas
+# at regional zoom. Screen size is zoom-independent, so the ground footprint
+# is what changes: near Singapore the 384x100 reference plate spans ~460 m at
+# zoom 17 (~920 m at zoom 16); 96x36 spans ~115 m and 64x24 ~76 m at zoom 17.
+SMALL_PLATE_W, SMALL_PLATE_H = 96, 36
+MINI_PLATE_W, MINI_PLATE_H = 64, 24
 
-def make_sign_plate():
-    """Wide sign-plate badge: solid blue rectangle, stretched heavy white ERP."""
+# Every sign-plate variant generate-erp-icons writes: (file, width, height,
+# manifest note). The wide reference keeps its historical file name; the two
+# small variants are the directionless candidates under design review.
+PLATE_VARIANTS = (
+    (
+        "erp-sign-plate.png",
+        PLATE_W,
+        PLATE_H,
+        "Wide reference sign plate (384x100): the original gantry-plate look; "
+        "spans ~460 m of ground at zoom 17, so dense clusters clog (design test).",
+    ),
+    (
+        "erp-plate-96x36.png",
+        SMALL_PLATE_W,
+        SMALL_PLATE_H,
+        "Small directionless sign plate (96x36): no arrow; candidate for dense "
+        "gantry clusters (see docs/directional-gantries.md, representation options).",
+    ),
+    (
+        "erp-plate-64x24.png",
+        MINI_PLATE_W,
+        MINI_PLATE_H,
+        "Smallest directionless sign plate (64x24): no arrow; candidate for "
+        "dense gantry clusters (see docs/directional-gantries.md, representation options).",
+    ),
+)
+
+
+def make_plate(width, height):
+    """Sign-plate badge at the given natural size.
+
+    Solid blue rectangle with stretched heavy white "ERP" and white separator
+    bars centred in the inter-letter gaps. No arrow: the plate marks the
+    gantry location, not the travel direction.
+    """
     scale = SCALE
-    w, h = PLATE_W * scale, PLATE_H * scale
+    w, h = width * scale, height * scale
     plate = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(plate)
     draw.rectangle((0, 0, w - 1, h - 1), fill=PLATE_BLUE)
@@ -135,9 +180,9 @@ def make_sign_plate():
     total = int(sum(widths)) + spacing * (len("ERP") - 1)
     cursor = (w - total) // 2
     letter_ends = []
-    for ch, width in zip("ERP", widths, strict=True):
+    for ch, glyph_w in zip("ERP", widths, strict=True):
         gdraw.text((cursor, h // 2), ch, font=font, fill=WHITE, anchor="lm")
-        cursor += width + spacing
+        cursor += glyph_w + spacing
         letter_ends.append(cursor - spacing)
     bbox = glyphs.getbbox()
     if bbox:
@@ -162,7 +207,12 @@ def make_sign_plate():
             ((w - stretched.width) // 2, (h - stretched.height) // 2),
             stretched,
         )
-    return plate.resize((PLATE_W, PLATE_H), Image.LANCZOS)
+    return plate.resize((width, height), Image.LANCZOS)
+
+
+def make_sign_plate():
+    """The wide 384x100 reference plate (historical entry point)."""
+    return make_plate(PLATE_W, PLATE_H)
 
 
 def make_contact_sheet(icons):
@@ -204,10 +254,23 @@ def main(argv=None):
             }
         )
 
+    for name, width, height, note in PLATE_VARIANTS:
+        make_plate(width, height).save(out_dir / name)
+        manifest.append(
+            {
+                "file": f"assets/erp-icons/{name}",
+                "width_px": width,
+                "height_px": height,
+                "note": note,
+            }
+        )
+
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     make_contact_sheet(icons).save(out_dir / "contact-sheet.png")
-    make_sign_plate().save(out_dir / "erp-sign-plate.png")
-    print(f"Wrote {len(icons)} icons, manifest.json, contact-sheet.png and erp-sign-plate.png to {out_dir}")
+    print(
+        f"Wrote {len(icons)} arrow icons, {len(PLATE_VARIANTS)} sign-plate variants, "
+        f"manifest.json and contact-sheet.png to {out_dir}"
+    )
 
 
 if __name__ == "__main__":

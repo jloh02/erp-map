@@ -68,5 +68,50 @@ class IconDeterminismTests(unittest.TestCase):
                     )
 
 
+class SignPlateVariantTests(unittest.TestCase):
+    """The sign-plate variants keep their design sizes and regenerate identically.
+
+    The directionless plates (96x36, 64x24) sit alongside the wide 384x100
+    reference plate; both the committed sizes and the two-run byte identity
+    are checked here so a font or Pillow drift cannot slip in unnoticed.
+    """
+
+    PLATE_SIZES = {
+        "erp-sign-plate.png": (384, 100),
+        "erp-plate-96x36.png": (96, 36),
+        "erp-plate-64x24.png": (64, 24),
+    }
+
+    def test_committed_plate_variants_have_expected_dimensions(self):
+        for name, size in self.PLATE_SIZES.items():
+            with self.subTest(asset=name), Image.open(paths.REPO_ROOT / "assets" / "erp-icons" / name) as img:
+                self.assertEqual(img.size, size)
+
+    def test_committed_plate_variants_carry_blue_plate_and_white_ink(self):
+        # Structural floor against blank or glyph-less output: the plate blue
+        # and the white wordmark/bars must both be present.
+        for name in self.PLATE_SIZES:
+            with self.subTest(asset=name):
+                with Image.open(paths.REPO_ROOT / "assets" / "erp-icons" / name) as img:
+                    inks = {px[:3] for px in img.convert("RGBA").getdata() if px[3] == 255}
+                self.assertIn(icons.PLATE_BLUE[:3], inks, f"{name}: plate blue missing")
+                self.assertTrue(any(sum(ink) > 720 for ink in inks), f"{name}: no white ink found")
+
+    def test_plate_regeneration_is_byte_identical(self):
+        # Same-machine determinism, per the comment above: two fresh
+        # generations must agree byte-for-byte, the new variants included.
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / "first", Path(tmp) / "second"
+            icons.main(["--out", str(first)])
+            icons.main(["--out", str(second)])
+            for name in self.PLATE_SIZES:
+                with self.subTest(asset=name):
+                    self.assertEqual(
+                        (first / name).read_bytes(),
+                        (second / name).read_bytes(),
+                        f"{name} differs between two generation runs",
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
