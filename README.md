@@ -11,7 +11,7 @@ python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-This provides the `erpmap` CLI (also runnable as `python3 -m erpmap`), the pipeline commands (`erp-fetch`, `erp-join`, `erp-curate`, `erp-validate`, `erp-pdf-rates`, `erp-preview-map`) and `generate-erp-icons`. Pillow is pinned exactly because the committed icons are only byte-reproducible with the pinned release.
+This provides the `erpmap` CLI (also runnable as `python3 -m erpmap`), the pipeline commands (`erp-fetch`, `erp-join`, `erp-curate`, `erp-validate`, `erp-pdf-rates`, `erp-preview-map`), `erpmap-sync` and `generate-erp-icons`. Pillow is pinned exactly because the committed icons are only byte-reproducible with the pinned release.
 
 ## My Maps prototype
 
@@ -71,6 +71,25 @@ Fetched artefacts and validation reports are cached under `cache/` (regenerable,
 
 [examples/all-erp-preview.kml](examples/all-erp-preview.kml) previews the product at scale: one [ERP] badge marker (blue-and-white badge, upright "ERP" label, white arrow along the assumed travel direction) per rates-spine gantry with verified geometry, placed at the midpoint of its gantry line, with the rate schedule and position evidence in each placemark. Regenerate it with `erp-preview-map` (deterministic; spine ids without verified geometry are never placed — they go to a local gap report under `notes/research/`, gitignored). To preview in Google My Maps, import the KML via **Create map > Import** in a map you own — the import is a separate manual step and nothing here touches a live map. Icon bearings are an unverified preview default (travel assumed perpendicular to the transverse gantry line); see the module docstring in `src/erpmap/pipeline/preview_map.py`.
 
+## Sync pipeline
+
+`erpmap-sync` keeps one My Maps layer in sync with a desired-feature spec, through the signed-in Chrome tab (Apple Events + in-tab authenticated fetch; no credentials stored, no cookie jar):
+
+```sh
+# Plan (default mode): read the live model, print the diff, write nothing.
+erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-kml FILE --skip-lines
+erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-joined
+
+# Apply: canary gate, then the diff in batches of at most 25 features,
+# each batch followed by a model re-read asserted against the plan.
+erpmap-sync apply --map-id MAP_ID --layer LAYER_ID --from-kml FILE --protect ICON_LAYER_ID --skip-lines
+```
+
+- **Spec sources.** `--from-joined` builds one point per placed rates-spine gantry at its line midpoint (the production refresh; same naming, descriptions and icon selection as the preview map). `--from-kml` builds features from a KML's placemarks (points and LineStrings). Point features get their per-feature custom-icon style entries (base64 PNG without a `data:` prefix, anchor, scale) written through the same pipeline. LineStrings are gated: as of 2026-12-14 the server rejects a direct line geometry through addfeatures with HTTP 400 (the wire matches the editor client's own line construction, but the client itself only applies line geometry through updatefeatures), so `--skip-lines` (points-only apply — the programmatic default) or `--allow-lines` (spec inclusion for plan inspection; apply refuses lines until a line path is verified) apply instead. `erpmap-sync linestring-test` records the direct line-add verdict, and `erpmap-sync wire-test --experiment point-single|points-batch|line-sidecar|line-convert` runs the contained probes (including the client's own pattern: add a seed point, convert via updatefeatures) on an empty test layer with cleanup and verdict notes.
+- **Canary gate (always before any write).** A fresh xsrf token per write batch, the mutate protocol version derived per map from the model (never hardcoded), target-layer shape checks (marker slot 17, style slot 6), and containment: writes go only to `--layer`, every other layer is untouched, and `--protect` names layers that must exist and keep their marker counts. Any drift aborts loudly before the POST.
+- **Readback.** Every batch is followed by a full model re-read asserted against the plan (ids, names, descriptions, rates, geometry, icon hashes/anchor/scale, protected-layer counts, exact marker set), plus one KML export diff at the end (freshly written features may lag the export — recorded, not failed).
+- **Automation posture.** The scheduled, unattended job is `plan` only (read-only canary). `apply` is human-gated: run it yourself after reviewing the plan. The tools use the My Maps editor's internal mutate format and may need updates if it changes; keep write volume at human-edit scale.
+
 ## Tests
 
 Standard-library `unittest` only, no extra dependencies; run from the repo root with the editable install active:
@@ -92,6 +111,7 @@ src/erpmap/            Python package (installed by pip install -e .)
   cli.py               erpmap CLI: subcommands, flags, JSON output
   client.py            My Maps editor client: session, parsing, writes
   browser.py           Apple Events transport (python3 -m erpmap.browser)
+  sync.py              erpmap-sync: plan/apply sync pipeline for a My Maps layer
   web/rate.js          browser snippet for the My Maps editor
   icons.py             generate-erp-icons: directional badge set
   paths.py             repo-root resolution for repo-local data paths

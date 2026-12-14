@@ -15,6 +15,7 @@ ENTRY_POINTS = [
     ("erp-validate", "erp-validate", ["-m", "erpmap.pipeline.validate"]),
     ("erp-pdf-rates", "erp-pdf-rates", ["-m", "erpmap.pipeline.pdf_rates"]),
     ("erp-preview-map", "erp-preview-map", ["-m", "erpmap.pipeline.preview_map"]),
+    ("erpmap-sync", "erpmap-sync", ["-m", "erpmap.sync"]),
     ("generate-erp-icons", "generate-erp-icons", ["-m", "erpmap.icons"]),
     ("erpmap.browser", None, ["-m", "erpmap.browser"]),
 ]
