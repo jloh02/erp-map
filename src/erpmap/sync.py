@@ -1486,7 +1486,12 @@ def wire_test_stages(experiment: str, map_id: str, protocol_version, layer_id: s
 
 
 def run_wire_test(args, transport: BrowserTransport) -> int:
-    """Run one contained wire experiment; record every stage in the note."""
+    """Run one contained wire experiment; record every stage in the note.
+
+    The verdict reflects the readback model, not just the acks: a stage that
+    writes geometry is asserted against it (an acked-but-unconverted line
+    must not PASS the line-convert probe).
+    """
     experiment = args.experiment
     if experiment not in WIRE_TEST_EXPERIMENTS:
         print(f"--experiment must be one of: {', '.join(WIRE_TEST_EXPERIMENTS)}", file=sys.stderr)
@@ -1507,12 +1512,14 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
     protect_counts = _protected_counts(model, args.protect)
     print(f"canary: PASS (proto={model.proto}, test layer empty, protected: {_counts_label(protect_counts)})")
 
+    features = _wire_test_features(experiment)
     stages = wire_test_stages(experiment, args.map_id, model.proto, args.layer)
-    created_ids = [f.id for f in _wire_test_features(experiment)]
+    created_ids = [f.id for f in features]
     action_stages = stages[:-1]  # the cleanup-delete template is rebuilt from what actually exists
     records = []
     expect_target = 0
     ok = True
+    problems = []
     for label, wire in action_stages:
         print(f"stage {label}: POST ({len(json.dumps(wire))} bytes)...")
         try:
@@ -1524,8 +1531,9 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
             break
         ack_ok, detail = parse_mutate_ack(result.get("body", ""))
         after = transport.read_model(args.layer)
+        markers_after = {m["id"]: m for m in (after.target(args.layer) or {}).get("markers", [])}
         observed = [
-            {"id": fid, "present": fid in {m["id"] for m in (after.target(args.layer) or {}).get("markers", [])}}
+            {"id": fid, "present": fid in markers_after, "geo": markers_after.get(fid, {}).get("geo")}
             for fid in created_ids
         ]
         records.append(
@@ -1548,6 +1556,19 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         if result.get("httpStatus") == 200 and ack_ok:
             if label.startswith("add"):
                 expect_target = (after.target(args.layer) or {}).get("marker_count", expect_target)
+            if experiment == "line-convert" and label == "convert":
+                # The ack alone cannot distinguish a real point->line convert
+                # from a silent no-op the server acked anyway: the experiment's
+                # whole question is whether updatefeatures applies the line
+                # geometry, so assert the marker actually became that line.
+                marker = markers_after.get(created_ids[0])
+                if marker is None:
+                    problems.append(f"convert stage: feature {created_ids[0]} vanished after the convert")
+                elif _live_geo(marker) != _feature_geo(features[0]):
+                    problems.append(
+                        f"convert stage: geometry after convert is {_live_geo(marker)}, "
+                        f"expected {_feature_geo(features[0])}"
+                    )
         else:
             ok = False
             break  # stop writing; the dynamic cleanup below removes anything that landed
@@ -1598,6 +1619,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         layer = final.layers.get(protect_id)
         if layer is None or layer.get("marker_count") != count:
             final_errors.append(f"protected layer {protect_id} drifted")
+    final_errors.extend(problems)
     verdict = "PASS" if (ok and not final_errors) else "FAIL"
     print(f"wire-test {experiment}: {verdict}" + (f" ({'; '.join(final_errors)})" if final_errors else ""))
     _append_wire_test_note(experiment, verdict, records, final_errors)
