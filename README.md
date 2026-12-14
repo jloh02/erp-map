@@ -77,15 +77,15 @@ Fetched artefacts and validation reports are cached under `cache/` (regenerable,
 
 ```sh
 # Plan (default mode): read the live model, print the diff, write nothing.
-erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-kml FILE
+erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-kml FILE --skip-lines
 erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-joined
 
 # Apply: canary gate, then the diff in batches of at most 25 features,
 # each batch followed by a model re-read asserted against the plan.
-erpmap-sync apply --map-id MAP_ID --layer LAYER_ID --from-kml FILE --protect ICON_LAYER_ID
+erpmap-sync apply --map-id MAP_ID --layer LAYER_ID --from-kml FILE --protect ICON_LAYER_ID --skip-lines
 ```
 
-- **Spec sources.** `--from-joined` builds one point per placed rates-spine gantry at its line midpoint (the production refresh; same naming, descriptions and icon selection as the preview map). `--from-kml` builds features from a KML's placemarks (points and LineStrings). LineStrings stay behind `--allow-lines` until the sanctioned LineString test passes (`erpmap-sync linestring-test`: one contained line insert on an empty test layer, readback, cleanup). Point features get their per-feature custom-icon style entries (base64 PNG without a `data:` prefix, anchor, scale) written through the same pipeline.
+- **Spec sources.** `--from-joined` builds one point per placed rates-spine gantry at its line midpoint (the production refresh; same naming, descriptions and icon selection as the preview map). `--from-kml` builds features from a KML's placemarks (points and LineStrings). Point features get their per-feature custom-icon style entries (base64 PNG without a `data:` prefix, anchor, scale) written through the same pipeline. LineStrings are gated: as of 2026-12-14 the server rejects a direct line geometry through addfeatures with HTTP 400 (the wire matches the editor client's own line construction, but the client itself only applies line geometry through updatefeatures), so `--skip-lines` (points-only apply — the programmatic default) or `--allow-lines` (spec inclusion for plan inspection; apply refuses lines until a line path is verified) apply instead. `erpmap-sync linestring-test` records the direct line-add verdict, and `erpmap-sync wire-test --experiment point-single|points-batch|line-sidecar|line-convert` runs the contained probes (including the client's own pattern: add a seed point, convert via updatefeatures) on an empty test layer with cleanup and verdict notes.
 - **Canary gate (always before any write).** A fresh xsrf token per write batch, the mutate protocol version derived per map from the model (never hardcoded), target-layer shape checks (marker slot 17, style slot 6), and containment: writes go only to `--layer`, every other layer is untouched, and `--protect` names layers that must exist and keep their marker counts. Any drift aborts loudly before the POST.
 - **Readback.** Every batch is followed by a full model re-read asserted against the plan (ids, names, descriptions, rates, geometry, icon hashes/anchor/scale, protected-layer counts, exact marker set), plus one KML export diff at the end (freshly written features may lag the export — recorded, not failed).
 - **Automation posture.** The scheduled, unattended job is `plan` only (read-only canary). `apply` is human-gated: run it yourself after reviewing the plan. The tools use the My Maps editor's internal mutate format and may need updates if it changes; keep write volume at human-edit scale.

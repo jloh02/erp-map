@@ -25,10 +25,16 @@ The pipeline keeps a My Maps layer in sync with a desired-feature spec:
   research notes for the decode). Every batch is followed by a model
   re-read and asserted against the plan; one KML export is diffed at the
   end. Any mismatch aborts loudly.
-- ``linestring-test`` runs the sanctioned contained LineString insert test:
-  one line feature on an empty test layer, readback, then cleanup, with the
-  verdict appended to a local research note. LineString features elsewhere
-  stay behind ``--allow-lines`` until that test passes.
+- ``linestring-test`` runs the sanctioned contained LineString insert test
+  (the direct addfeatures line wire — server-rejected with HTTP 400 on
+  2026-12-14, recorded in the local research note), and ``wire-test`` runs
+  the contained wire experiments (point-single / points-batch /
+  line-sidecar / line-convert) that probe what the server accepts, including
+  the client's own line pattern: add a point, then convert it via
+  updatefeatures. LineString features stay behind ``--allow-lines``;
+  ``--skip-lines`` drops them for a points-only apply — the programmatic
+  default until a line wire is verified. Lines reach the map via KML import
+  (the manual path) in the meantime.
 
 Wire-format invariants (spike note sections 3.2/3.3, local research notes):
 the mutate envelope's ``request[2]`` is the map's own protocol version, read
@@ -167,6 +173,21 @@ class Feature:
             return [None, [[[r7(lat), r7(lon)] for lon, lat in self.line]]]
         raise SyncError(f"feature {self.id}: unknown kind {self.kind!r}")
 
+    def seed_point(self) -> tuple[float, float]:
+        """The point a line feature is added as: its midpoint.
+
+        addfeatures is point-only server-side (a line geometry in an add
+        gets HTTP 400; the client itself only ever applies line geometry via
+        updatefeatures). Line features are therefore added as a point at the
+        line midpoint and converted to a line in a second updatefeatures op.
+        """
+        if self.point is not None:
+            return self.point
+        if self.line:
+            (lon1, lat1), (lon2, lat2) = self.line[0], self.line[-1]
+            return (lon1 + lon2) / 2.0, (lat1 + lat2) / 2.0
+        raise SyncError(f"feature {self.id}: no geometry to seed")
+
 
 @dataclass
 class SyncPlan:
@@ -238,11 +259,16 @@ def features_from_kml(
     allow_lines: bool,
     icon_scale: float | None = None,
     icon_anchor: tuple[int, int] | None = None,
-) -> list[Feature]:
+    skip_lines: bool = False,
+) -> tuple[list[Feature], list[str]]:
     """Parse KML placemarks (Point/LineString) into desired features.
 
     Placemark ids are deterministic slugs of the name (deduplicated), so a
     later plan run matches them to the live layer instead of re-adding.
+    With ``skip_lines`` the LineString placemarks are dropped (their names
+    are returned for reporting) instead of gated behind --allow-lines:
+    the points-only spec is the programmatic default while the line wire is
+    server-rejected (HTTP 400 on addfeatures, 2026-12-14).
     """
     if not kml_path.is_file():
         raise SyncError(f"KML not found: {kml_path}")
@@ -272,14 +298,20 @@ def features_from_kml(
         href = placemark.findtext(f"{{{KML_NS}}}Style/{{{KML_NS}}}IconStyle/{{{KML_NS}}}Icon/{{{KML_NS}}}href")
         records.append((name, kind, coords_point, vertices, description, href.strip() if href else None))
 
-    # The --allow-lines gate fires BEFORE any icon I/O (git/network): a
-    # refused spec must never reach out to fetch anything.
-    line_names = [r[0] for r in records if r[1] == "line"]
-    if line_names and not allow_lines:
-        raise SyncError(
-            f"{len(line_names)} LineString placemark(s) need --allow-lines "
-            "(run `erpmap-sync linestring-test` first and pass the sanctioned test): " + ", ".join(line_names)
-        )
+    line_records = [r for r in records if r[1] == "line"]
+    if skip_lines:
+        skipped = [r[0] for r in line_records]
+        records = [r for r in records if r[1] != "line"]
+    else:
+        skipped = []
+        # The --allow-lines gate fires BEFORE any icon I/O (git/network): a
+        # refused spec must never reach out to fetch anything.
+        if line_records and not allow_lines:
+            raise SyncError(
+                f"{len(line_records)} LineString placemark(s) need --allow-lines (see the wire-test "
+                "verdicts: addfeatures rejected a line geometry with HTTP 400 on 2026-12-14) "
+                "or --skip-lines for a points-only spec: " + ", ".join(r[0] for r in line_records)
+            )
 
     ids = _unique_ids([r[0] or "placemark" for r in records])
     features = []
@@ -298,7 +330,7 @@ def features_from_kml(
                 icon=icon,
             )
         )
-    return features
+    return features, skipped
 
 
 def features_from_joined(
@@ -486,14 +518,57 @@ def _attribute(key: str, string_value: str | None = None, typed_value=None) -> l
     return attribute
 
 
-def encode_add_feature(feature: Feature) -> list:
-    """GP feature message for addfeatures: id + full attribute list (test1 shape)."""
+def _point_sP(point: tuple[float, float]):
+    """sP wire value for a Point feature: field 1 = [Pl] (the proven test1 shape)."""
+    lon, lat = point
+    return [[[r7(lat), r7(lon)]]]
+
+
+def encode_add_feature(feature: Feature, typed_geometry=None) -> list:
+    """GP feature message for addfeatures: id + full attribute list (test1 shape).
+
+    Default geometry is the feature's POINT (line features carry their line
+    midpoint as Feature.point, the temporary anchor): addfeatures is proven
+    for point features only — the client itself never sends a line through
+    it (every explicit addfeatures GP construction in both bundle builds is
+    point-only; line geometry flows through updatefeatures), and a direct
+    line geometry gets HTTP 400 — see notes/research/linestring-test-2026-12-14.md.
+    ``typed_geometry`` overrides the value (the direct line-add experiment
+    wire); callers managing geometry themselves use it.
+    """
+    if typed_geometry is None:
+        if feature.point is None:
+            raise SyncError(f"feature {feature.id}: addfeatures needs a point (line midpoint anchor)")
+        typed_geometry = _point_sP(feature.point)
+    marker = [None] * 12
+    marker[0] = feature.id
+    attributes = [
+        _attribute(GEO_KEY, typed_value=typed_geometry),
+        _attribute(PLACE_REF_KEY),
+        _attribute(META_KEY),
+        _attribute(NAME_KEY, feature.name),
+        _attribute(DESCRIPTION_KEY, feature.description),
+    ]
+    if feature.rate is not None:
+        attributes.append(_attribute(RATE_KEY, feature.rate))
+    marker[11] = attributes
+    return marker
+
+
+def encode_convert_feature(feature: Feature) -> list:
+    """GP for the point->line convert step: updatefeatures carrying line geometry.
+
+    updatefeatures is the op the client itself uses for line geometry (the
+    route flow: tL/rO with sP{2:[qP]}); it carries the changed attributes.
+    Name and description ride along so the convert is correct under either
+    merge-or-replace attribute semantics.
+    """
+    if feature.kind != "line" or not feature.line:
+        raise SyncError(f"feature {feature.id}: convert expects a line feature")
     marker = [None] * 12
     marker[0] = feature.id
     attributes = [
         _attribute(GEO_KEY, typed_value=feature.wire_coords()),
-        _attribute(PLACE_REF_KEY),
-        _attribute(META_KEY),
         _attribute(NAME_KEY, feature.name),
         _attribute(DESCRIPTION_KEY, feature.description),
     ]
@@ -559,6 +634,34 @@ def lv_updatefeatures(map_id: str, layer_id: str, updates: list[tuple[Feature, d
 def lv_deletefeatures(map_id: str, layer_id: str, ids: list[str]) -> list:
     gt = [None, ids, layer_id]  # gT{2:[ids], 3:layerId}
     return [map_id, None, gt]
+
+
+def lv_convertfeatures(map_id: str, layer_id: str, features: list[Feature]) -> list:
+    """lV item for the point->line convert step: updatefeatures (iV) envelope.
+
+    Same envelope as the proven field-write path (client.py / rate.js); the
+    GPs carry line geometry, the op the client itself uses for line geometry
+    (the route flow). Not yet live-verified for point->line — the wire-test
+    ``line-convert`` experiment probes it on the empty Test layer.
+    """
+    iv = [None, [encode_convert_feature(f) for f in features], None, layer_id]
+    return [map_id, None, None, None, iv]
+
+
+def encode_sidecar_line_gp(feature: Feature) -> list:
+    """GP for the line-sidecar experiment: line geometry + an EMPTY FP sidecar.
+
+    GP field 13 = [] (an empty FP message). The client attaches a sidecar to
+    every shape-built feature record it can (Om: ``(b=a.xc())&&IP(d,b.clone())``,
+    route data only) — the plain line add without sidecar got HTTP 400, so
+    this probes presence-vs-absence of the sidecar as the one remaining wire
+    difference. Diagnostic only; not used by the apply pipeline.
+    """
+    if feature.kind != "line" or not feature.line:
+        raise SyncError(f"feature {feature.id}: sidecar experiment expects a line feature")
+    marker = encode_add_feature(feature, typed_geometry=feature.wire_coords())
+    marker.append([])  # GP field 13: empty FP sidecar
+    return marker
 
 
 # --------------------------------------------------------------------------- #
@@ -1126,7 +1229,11 @@ def run_linestring_test(args, transport: BrowserTransport) -> int:
         description="Pipeline LineString sanctioned test - safe to delete",
         line=((103.8490, 1.3010), (103.8492, 1.3012)),
     )
-    wire = encode_request(args.map_id, model.proto, [lv_addfeatures(args.map_id, args.layer, [feature])])
+    # The direct line-add wire (the shape under test): line geometry, no
+    # sidecar — encode_add_feature's default (point) geometry is for the
+    # apply pipeline; this test records the direct wire's live verdict.
+    gp = encode_add_feature(feature, typed_geometry=feature.wire_coords())
+    wire = encode_request(args.map_id, model.proto, [[args.map_id, [None, [gp], None, args.layer]]])
     result = transport.write(wire, args.layer, 0, protect_counts)
     ok, detail = parse_mutate_ack(result.get("body", ""))
     print(f"addfeatures: HTTP {result.get('httpStatus')}, ack {detail}")
@@ -1188,6 +1295,38 @@ def run_linestring_test(args, transport: BrowserTransport) -> int:
     print(f"LineString sanctioned test: {verdict}")
     print(f"verdict note: {LINESTRING_NOTES.relative_to(REPO_ROOT)} (gitignored)")
     return 0 if verdict == "PASS" else 1
+
+
+def _ensure_linestring_note_header() -> None:
+    """Create the gitignored verdict note with its header if it does not exist."""
+    if LINESTRING_NOTES.exists():
+        return
+    header = [
+        "# LineString sanctioned test — erpmap-sync",
+        "",
+        "**Status:** local working note — gitignored (`/notes/` rule). Never committed.",
+        "**Purpose:** settle the open LineString wire question (spike note §3.3: `sP{2: qP}` geometry, "
+        "`qP{1: [Pl(lat,lng)]}`, `sP` field 2 = repeated qP) with contained live tests on the empty "
+        "Test layer, then cleanup. Sanction source: user directive 2026-12-14 — programmatic writes to "
+        "the empty Test layer only, including contained LineString tests; the 55-marker layer is never "
+        "written. Hosts `linestring-test` verdicts and `wire-test` experiment records.",
+        "",
+        "Decoded geometry shapes (bundle anchors; field numbers stable per spike §6.1):",
+        "",
+        "- `Pl = [lat, lng]` (field 1 lat, field 2 lng; client rounds to 1e-7 — bundle `qV`).",
+        "- `qP = [Pl, ...]` — one line (field 1 = repeated Pl).",
+        "- `sP = [null, [qP, ...]]` for a LineString (field 2 = repeated qP, one per line); "
+        "point features use field 1 (`sP = [[[lat, lng]]]`).",
+        "- 2026-12-14 finding: the direct line add (addfeatures + `sP{2: [qP]}`) is server-rejected "
+        "with HTTP 400 although it matches the client's own line-feature construction (Om/rV/Pp); "
+        "the client itself only applies line geometry via updatefeatures. Lines reached the server "
+        "via KML import (7 LineStrings in the post-import export).",
+        "",
+        "Each run appends its exact wire payload + response + readback below (append-only discipline, "
+        "per notes/research/sanctioned-tests-2026-12-13.md).",
+    ]
+    LINESTRING_NOTES.parent.mkdir(parents=True, exist_ok=True)
+    LINESTRING_NOTES.write_text("\n".join(header) + "\n", encoding="utf-8")
 
 
 def _append_linestring_note(
@@ -1252,29 +1391,260 @@ def _append_linestring_note(
     issues = [e for e in add_errors + del_errors if e]
     if issues:
         lines += ["", "Issues:", ""] + [f"- {e}" for e in issues]
-    if not LINESTRING_NOTES.exists():
-        header = [
-            "# LineString sanctioned test — erpmap-sync",
-            "",
-            "**Status:** local working note — gitignored (`/notes/` rule). Never committed.",
-            "**Purpose:** settle the open LineString wire question (spike note §3.3: `sP{2: qP}` geometry, "
-            "`qP{1: [Pl(lat,lng)]}`, `sP` field 2 = repeated qP) with one contained live test on the empty "
-            "Test layer, then cleanup. Sanction source: user directive 2026-12-14 — programmatic writes to "
-            "the empty Test layer only, including ONE contained LineString-insert test; the 55-marker layer "
-            "is never written.",
-            "",
-            "Decoded geometry shapes (bundle anchors; field numbers stable per spike §6.1):",
-            "",
-            "- `Pl = [lat, lng]` (field 1 lat, field 2 lng; client rounds to 1e-7 — bundle `qV`).",
-            "- `qP = [Pl, ...]` — one line (field 1 = repeated Pl).",
-            "- `sP = [null, [qP, ...]]` for a LineString (field 2 = repeated qP, one per line); "
-            "point features use field 1 (`sP = [[[lat, lng]]]`).",
-            "",
-            "Each run appends its exact wire payload + response + readback below (append-only discipline, "
-            "per notes/research/sanctioned-tests-2026-12-13.md).",
+    _ensure_linestring_note_header()
+    with open(LINESTRING_NOTES, "a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+# --------------------------------------------------------------------------- #
+# Wire experiments (contained, sanctioned terminal; Test layer only)
+# --------------------------------------------------------------------------- #
+WIRE_TEST_EXPERIMENTS = ("point-single", "points-batch", "line-sidecar", "line-convert")
+
+
+def _wire_test_features(experiment: str) -> list[Feature]:
+    """Contained test features for one wire experiment (Test-band coords)."""
+    if experiment == "point-single":
+        return [
+            Feature(
+                id="_sync_wt_pt_single",
+                kind="point",
+                name="SYNC-WT-PT-SINGLE",
+                description="erpmap-sync wire-test point - safe to delete",
+                point=(103.8490, 1.3010),
+            )
         ]
-        LINESTRING_NOTES.parent.mkdir(parents=True, exist_ok=True)
-        LINESTRING_NOTES.write_text("\n".join(header) + "\n", encoding="utf-8")
+    if experiment == "points-batch":
+        return [
+            Feature(
+                id=f"_sync_wt_pt_batch_{i}",
+                kind="point",
+                name=f"SYNC-WT-PT-BATCH-{i}",
+                description="erpmap-sync wire-test point batch - safe to delete",
+                point=(103.8490 + 0.0002 * i, 1.3010 + 0.0002 * i),
+            )
+            for i in (1, 2, 3)
+        ]
+    if experiment == "line-sidecar":
+        return [
+            Feature(
+                id="_sync_wt_line_sidecar",
+                kind="line",
+                name="SYNC-WT-LINE-SIDECAR",
+                description="erpmap-sync wire-test line (sidecar) - safe to delete",
+                line=((103.8490, 1.3012), (103.8492, 1.3014)),
+            )
+        ]
+    if experiment == "line-convert":
+        return [
+            Feature(
+                id="_sync_wt_line_convert",
+                kind="line",
+                name="SYNC-WT-LINE-CONVERT",
+                description="erpmap-sync wire-test line (convert) - safe to delete",
+                line=((103.8490, 1.3016), (103.8492, 1.3018)),
+            )
+        ]
+    raise SyncError(f"unknown wire-test experiment {experiment!r}: choose from {', '.join(WIRE_TEST_EXPERIMENTS)}")
+
+
+def wire_test_stages(experiment: str, map_id: str, protocol_version, layer_id: str) -> list[tuple[str, list]]:
+    """(stage label, mutate request) pairs for one experiment — the exact wires.
+
+    - point-single: one point via the production addfeatures encoder.
+    - points-batch: three points in ONE request (the multi-GP batch shape).
+    - line-sidecar: one line via addfeatures with an empty FP sidecar.
+    - line-convert: add a point at the line midpoint, then convert it to a
+      line via updatefeatures (the client's own line-geometry op).
+    """
+    features = _wire_test_features(experiment)
+    if experiment in ("point-single", "points-batch"):
+        stages = [("add", encode_request(map_id, protocol_version, [lv_addfeatures(map_id, layer_id, features)]))]
+    elif experiment == "line-sidecar":
+        gp = encode_sidecar_line_gp(features[0])
+        stages = [("add", encode_request(map_id, protocol_version, [[map_id, [None, [gp], None, layer_id]]]))]
+    elif experiment == "line-convert":
+        feature = features[0]
+        (lon1, lat1), (lon2, lat2) = feature.line[0], feature.line[-1]
+        seed = Feature(
+            id=feature.id,
+            kind="point",
+            name=feature.name,
+            description=feature.description,
+            point=((lon1 + lon2) / 2.0, (lat1 + lat2) / 2.0),
+        )
+        stages = [
+            ("add-point", encode_request(map_id, protocol_version, [lv_addfeatures(map_id, layer_id, [seed])])),
+            ("convert", encode_request(map_id, protocol_version, [lv_convertfeatures(map_id, layer_id, [feature])])),
+        ]
+    else:
+        raise SyncError(f"unknown wire-test experiment {experiment!r}")
+    ids = [f.id for f in features]
+    cleanup = encode_request(map_id, protocol_version, [lv_deletefeatures(map_id, layer_id, ids)])
+    stages.append(("cleanup-delete", cleanup))
+    return stages
+
+
+def run_wire_test(args, transport: BrowserTransport) -> int:
+    """Run one contained wire experiment; record every stage in the note."""
+    experiment = args.experiment
+    if experiment not in WIRE_TEST_EXPERIMENTS:
+        print(f"--experiment must be one of: {', '.join(WIRE_TEST_EXPERIMENTS)}", file=sys.stderr)
+        return 1
+    model = transport.read_model(args.layer)
+    errors = canary_errors(model, args.map_id, args.layer, args.protect)
+    if errors:
+        for error in errors:
+            print(f"canary: FAIL - {error}", file=sys.stderr)
+        return 1
+    target = model.target(args.layer)
+    if target["marker_count"] != 0:
+        print(
+            f"canary: FAIL - test layer must be empty before a wire experiment (has {target['marker_count']})",
+            file=sys.stderr,
+        )
+        return 1
+    protect_counts = _protected_counts(model, args.protect)
+    print(f"canary: PASS (proto={model.proto}, test layer empty, protected: {_counts_label(protect_counts)})")
+
+    stages = wire_test_stages(experiment, args.map_id, model.proto, args.layer)
+    created_ids = [f.id for f in _wire_test_features(experiment)]
+    action_stages = stages[:-1]  # the cleanup-delete template is rebuilt from what actually exists
+    records = []
+    expect_target = 0
+    ok = True
+    for label, wire in action_stages:
+        print(f"stage {label}: POST ({len(json.dumps(wire))} bytes)...")
+        try:
+            result = transport.write(wire, args.layer, expect_target, protect_counts)
+        except SyncError as error:
+            print(f"stage {label}: WRITE GATE ABORT - {error}", file=sys.stderr)
+            records.append({"stage": label, "wire": wire, "aborted": str(error)})
+            ok = False
+            break
+        ack_ok, detail = parse_mutate_ack(result.get("body", ""))
+        after = transport.read_model(args.layer)
+        observed = [
+            {"id": fid, "present": fid in {m["id"] for m in (after.target(args.layer) or {}).get("markers", [])}}
+            for fid in created_ids
+        ]
+        records.append(
+            {
+                "stage": label,
+                "wire": wire,
+                "httpStatus": result.get("httpStatus"),
+                "bytes": result.get("bytes"),
+                "bodyHead": str(result.get("body", ""))[:1000],
+                "ack": detail,
+                "ackOk": ack_ok,
+                "observedMarkers": observed,
+                "targetMarkerCount": (after.target(args.layer) or {}).get("marker_count"),
+            }
+        )
+        print(
+            f"stage {label}: HTTP {result.get('httpStatus')}, ack {detail}, target now "
+            f"{(after.target(args.layer) or {}).get('marker_count')} marker(s): {json.dumps(observed)}"
+        )
+        if result.get("httpStatus") == 200 and ack_ok:
+            if label.startswith("add"):
+                expect_target = (after.target(args.layer) or {}).get("marker_count", expect_target)
+        else:
+            ok = False
+            break  # stop writing; the dynamic cleanup below removes anything that landed
+
+    # Cleanup: delete only the ids that actually exist (deletefeatures is the proven op).
+    current = transport.read_model(args.layer)
+    present_ids = [
+        fid for fid in created_ids if fid in {m["id"] for m in (current.target(args.layer) or {}).get("markers", [])}
+    ]
+    if present_ids:
+        cleanup_wire = encode_request(
+            args.map_id, model.proto, [lv_deletefeatures(args.map_id, args.layer, present_ids)]
+        )
+        print(f"cleanup-delete {present_ids}: POST ({len(json.dumps(cleanup_wire))} bytes)...")
+        try:
+            cleanup_result = transport.write(cleanup_wire, args.layer, len(present_ids), protect_counts)
+            cleanup_ack_ok, cleanup_detail = parse_mutate_ack(cleanup_result.get("body", ""))
+            cleanup_stage_ok = cleanup_result.get("httpStatus") == 200 and cleanup_ack_ok
+            records.append(
+                {
+                    "stage": "cleanup-delete",
+                    "wire": cleanup_wire,
+                    "httpStatus": cleanup_result.get("httpStatus"),
+                    "bytes": cleanup_result.get("bytes"),
+                    "bodyHead": str(cleanup_result.get("body", ""))[:1000],
+                    "ack": cleanup_detail,
+                    "ackOk": cleanup_ack_ok,
+                    "observedMarkers": [{"id": fid} for fid in present_ids],
+                    "targetMarkerCount": None,
+                }
+            )
+            print(f"cleanup-delete: HTTP {cleanup_result.get('httpStatus')}, ack {cleanup_detail}")
+            if not cleanup_stage_ok:
+                ok = False
+        except SyncError as error:
+            print(f"cleanup-delete: WRITE GATE ABORT - {error}", file=sys.stderr)
+            records.append({"stage": "cleanup-delete", "wire": cleanup_wire, "aborted": str(error)})
+            ok = False
+    else:
+        print("cleanup-delete: skipped (no created feature landed)")
+        records.append({"stage": "cleanup-delete", "wire": None, "skipped": "no created feature landed"})
+
+    final = transport.read_model(args.layer)
+    final_errors = []
+    if (final.target(args.layer) or {}).get("marker_count") != 0:
+        final_errors.append("test layer not empty after cleanup")
+    for protect_id, count in protect_counts.items():
+        layer = final.layers.get(protect_id)
+        if layer is None or layer.get("marker_count") != count:
+            final_errors.append(f"protected layer {protect_id} drifted")
+    verdict = "PASS" if (ok and not final_errors) else "FAIL"
+    print(f"wire-test {experiment}: {verdict}" + (f" ({'; '.join(final_errors)})" if final_errors else ""))
+    _append_wire_test_note(experiment, verdict, records, final_errors)
+    print(f"verdict note: {LINESTRING_NOTES.relative_to(REPO_ROOT)} (gitignored)")
+    return 0 if verdict == "PASS" else 1
+
+
+def _append_wire_test_note(experiment: str, verdict: str, records: list, final_errors: list) -> None:
+    now = datetime.now(UTC).astimezone().isoformat(timespec="seconds")
+    lines = [
+        "",
+        f"## wire-test {experiment} — run {now} — verdict: {verdict}",
+        "",
+        "Contained experiment on the empty Test layer (sanction: user directive 2026-12-14; the",
+        "55-marker layer is never written; cleanup verified). Each stage: exact wire, response,",
+        "ack, and the observed target-layer marker records after it.",
+        "",
+    ]
+    for record in records:
+        lines += [
+            f"### Stage: {record['stage']}",
+            "",
+            "```json",
+            json.dumps(record.get("wire")),
+            "```",
+        ]
+        if record.get("skipped"):
+            lines += ["", f"Skipped: {record['skipped']} (nothing to clean up)"]
+        elif record.get("aborted"):
+            lines += ["", f"WRITE GATE ABORT: {record['aborted']}"]
+        else:
+            lines += [
+                "",
+                f"Response: HTTP {record.get('httpStatus')}, {record.get('bytes')} bytes, ack "
+                f"{record.get('ack')} (ok={record.get('ackOk')}), body head:",
+                "",
+                "```",
+                str(record.get("bodyHead", "")),
+                "```",
+                "",
+                f"Observed target markers after stage ({record.get('targetMarkerCount')}): "
+                f"{json.dumps(record.get('observedMarkers'))}",
+            ]
+    if final_errors:
+        lines += ["", "Issues:", ""] + [f"- {e}" for e in final_errors]
+    lines.append("")
+    _ensure_linestring_note_header()
     with open(LINESTRING_NOTES, "a", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
 
@@ -1295,8 +1665,8 @@ def build_parser() -> argparse.ArgumentParser:
         "mode",
         nargs="?",
         default="plan",
-        choices=["plan", "apply", "linestring-test"],
-        help="plan (default), apply, or the contained linestring-test (default: plan)",
+        choices=["plan", "apply", "linestring-test", "wire-test"],
+        help="plan (default), apply, linestring-test, or wire-test (default: plan)",
     )
     cli.add_argument("--apply", action="store_true", help="shorthand for mode apply (wins over a positional 'plan')")
     cli.add_argument("--map-id", required=True, help="My Maps map id from the editor URL (never stored in the repo)")
@@ -1311,10 +1681,21 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="LAYER",
         help="extra layer that must exist and stay unchanged (repeatable)",
     )
-    cli.add_argument(
+    lines_group = cli.add_mutually_exclusive_group()
+    lines_group.add_argument(
         "--allow-lines",
         action="store_true",
-        help="permit LineString features (after the sanctioned linestring-test passes)",
+        help="include LineString features in the spec (apply refuses them until a line wire is verified)",
+    )
+    lines_group.add_argument(
+        "--skip-lines",
+        action="store_true",
+        help="drop LineString features from the spec (points-only apply; reported)",
+    )
+    cli.add_argument(
+        "--experiment",
+        metavar="NAME",
+        help="wire-test experiment: " + ", ".join(WIRE_TEST_EXPERIMENTS),
     )
     cli.add_argument("--icon-scale", type=float, default=None, help="override icon scale (default 1.0)")
     cli.add_argument("--joined", default=str(REPO_ROOT / "data" / "erp" / "gantry-joined-2026-11-23.json"))
@@ -1352,14 +1733,22 @@ def main(argv=None) -> int:
         transport = BrowserTransport(args.map_id, timeout=args.timeout)
         if args.mode == "linestring-test":
             return run_linestring_test(args, transport)
+        if args.mode == "wire-test":
+            if not args.experiment:
+                print("--experiment is required for wire-test", file=sys.stderr)
+                return 1
+            return run_wire_test(args, transport)
 
         if args.from_kml:
-            features = features_from_kml(Path(args.from_kml), args.allow_lines, args.icon_scale)
+            features, skipped_lines = features_from_kml(
+                Path(args.from_kml), args.allow_lines, args.icon_scale, skip_lines=args.skip_lines
+            )
             gaps = []
         elif args.from_joined:
             features, gaps = features_from_joined(
                 Path(args.joined), Path(args.rates), Path(args.manifest), args.icon_scale
             )
+            skipped_lines = []
         else:
             print("choose a spec source: --from-joined or --from-kml PATH", file=sys.stderr)
             return 1
@@ -1370,6 +1759,23 @@ def main(argv=None) -> int:
         print(f"spec: {len(features)} feature(s){gap_note}")
         for row in gaps:
             print(f"  gap: gantry {row['gantry_id']} ({row['location']})")
+        if skipped_lines:
+            print(f"  skipped {len(skipped_lines)} LineString placemark(s) (--skip-lines): {', '.join(skipped_lines)}")
+        line_features = [f for f in features if f.kind == "line"]
+        if line_features:
+            if args.mode == "apply":
+                print(
+                    "apply refuses LineString features: the addfeatures line wire is server-rejected "
+                    "(HTTP 400, 2026-12-14) and the updatefeatures convert path awaits wire-test "
+                    "verification. Use --skip-lines for a points-only apply; verdicts: "
+                    "notes/research/linestring-test-2026-12-14.md.",
+                    file=sys.stderr,
+                )
+                return 1
+            print(
+                "note: the spec contains LineString features; apply refuses them until a verified "
+                "line path exists (plan-only inspection)"
+            )
 
         if args.mode == "plan":
             model = transport.read_model(args.layer)

@@ -26,22 +26,27 @@ from erpmap.sync import (
     NAME_KEY,
     PLACE_REF_KEY,
     RATE_KEY,
+    WIRE_TEST_EXPERIMENTS,
     Batch,
     Feature,
     IconSpec,
     LiveModel,
     SyncError,
     SyncPlan,
+    _wire_test_features,
     batch_request,
     build_batches,
     build_parser,
     canary_errors,
     encode_add_feature,
+    encode_convert_feature,
     encode_request,
+    encode_sidecar_line_gp,
     encode_style_rule,
     encode_update_feature,
     features_from_joined,
     features_from_kml,
+    lv_convertfeatures,
     lv_deletefeatures,
     lv_updatefeatures,
     parse_mutate_ack,
@@ -50,6 +55,7 @@ from erpmap.sync import (
     r7,
     resolve_icon_bytes,
     verify_readback,
+    wire_test_stages,
 )
 
 MID = "map-123"
@@ -193,7 +199,8 @@ class KmlSpecTests(unittest.TestCase):
 
     def test_points_and_lines_with_slug_ids(self):
         with mock.patch("erpmap.sync.resolve_icon_bytes", return_value=PNG_1X1):
-            features = features_from_kml(self.write_kml(), allow_lines=True)
+            features, skipped = features_from_kml(self.write_kml(), allow_lines=True)
+        self.assertEqual(skipped, [])
         self.assertEqual(len(features), 3)
         point, line, dup = features
         self.assertEqual(point.kind, "point")
@@ -204,15 +211,24 @@ class KmlSpecTests(unittest.TestCase):
         self.assertIsNotNone(point.icon)
         self.assertEqual(point.icon.anchor, (0, 0))  # 1x1 fixture png -> center
         self.assertEqual(line.kind, "line")
-        self.assertIsNone(line.point)  # lines carry vertices only
+        self.assertIsNone(line.point)  # lines carry vertices only (seed_point() derives the anchor)
         self.assertEqual(line.line, ((103.8484475, 1.3029581), (103.8483524, 1.3030418)))
         self.assertEqual(dup.id, "v1-1-victoria-street-2")  # deterministic dedup
         self.assertEqual(len({f.id for f in features}), 3)
 
+    def test_skip_lines_drops_line_placemarks_without_the_gate(self):
+        with mock.patch("erpmap.sync.resolve_icon_bytes", return_value=PNG_1X1):
+            features, skipped = features_from_kml(self.write_kml(), allow_lines=False, skip_lines=True)
+        self.assertEqual(skipped, ["V2 · 1 · Victoria Street"])
+        self.assertEqual([f.kind for f in features], ["point", "point"])
+        self.assertEqual([f.id for f in features], ["v1-1-victoria-street", "v1-1-victoria-street-2"])
+
     def test_lines_require_allow_lines(self):
         with self.assertRaises(SyncError) as ctx:
             features_from_kml(self.write_kml(), allow_lines=False)
-        self.assertIn("--allow-lines", str(ctx.exception))
+        message = str(ctx.exception)
+        self.assertIn("--allow-lines", message)
+        self.assertIn("--skip-lines", message)  # the points-only default is pointed out too
 
     def test_missing_file_fails_loudly(self):
         with self.assertRaises(SyncError):
@@ -430,6 +446,8 @@ class WireEncoderTests(unittest.TestCase):
             self.assertEqual(len(attr), 10)
 
     def test_addfeatures_line_geometry_uses_sp_field2_qp(self):
+        # The line sP shape (field 2 = repeated qP) — used by the convert step
+        # and the direct line-add experiment wire, NOT by the default add.
         feature = Feature(
             id="line-1",
             kind="line",
@@ -437,9 +455,90 @@ class WireEncoderTests(unittest.TestCase):
             description="D",
             line=((103.849, 1.301), (103.8492, 1.3012)),
         )
+        self.assertEqual(feature.wire_coords(), [None, [[[1.301, 103.849], [1.3012, 103.8492]]]])
+        # The direct line-add wire (linestring-test) overrides the geometry:
+        gp = encode_add_feature(feature, typed_geometry=feature.wire_coords())
+        geo_attr = [a for a in gp[11] if a[9] == GEO_KEY][0]
+        self.assertEqual(geo_attr[6], [None, [[[1.301, 103.849], [1.3012, 103.8492]]]])
+
+    def test_addfeatures_line_feature_defaults_to_seed_point(self):
+        # addfeatures is point-only server-side (a line geometry got HTTP 400
+        # on 2026-12-14): the default add geometry is the feature's point.
+        feature = Feature(
+            id="line-1",
+            kind="line",
+            name="L",
+            description="D",
+            point=(103.8491, 1.3011),
+            line=((103.849, 1.301), (103.8492, 1.3012)),
+        )
         gp = encode_add_feature(feature)
         geo_attr = [a for a in gp[11] if a[9] == GEO_KEY][0]
-        # sP = [field1 points (absent), field2 repeated qP]; qP = [Pl(lat,lng), ...]
+        self.assertEqual(geo_attr[6], [[[1.3011, 103.8491]]])  # point sP, [lat, lng]
+
+    def test_addfeatures_without_any_geometry_fails_loudly(self):
+        feature = Feature(id="x", kind="line", name="L", description="D", line=((103.849, 1.301), (103.8492, 1.3012)))
+        with self.assertRaises(SyncError):
+            encode_add_feature(feature)  # no point: the seed-point default has nothing to add
+
+    def test_seed_point_is_the_line_midpoint(self):
+        point_feature = Feature(id="p", kind="point", name="P", description="D", point=(103.85, 1.3))
+        self.assertEqual(point_feature.seed_point(), (103.85, 1.3))
+        line_feature = Feature(
+            id="l",
+            kind="line",
+            name="L",
+            description="D",
+            line=((103.8490, 1.3010), (103.8492, 1.3012)),
+        )
+        lon, lat = line_feature.seed_point()
+        self.assertAlmostEqual(lon, 103.8491, places=9)  # float midpoint of the endpoints
+        self.assertAlmostEqual(lat, 1.3011, places=9)
+
+    def test_convert_gp_carries_line_geometry_and_fields(self):
+        feature = Feature(
+            id="line-1",
+            kind="line",
+            name="L",
+            description="D",
+            line=((103.849, 1.301), (103.8492, 1.3012)),
+        )
+        gp = encode_convert_feature(feature)
+        self.assertEqual(len(gp), 12)
+        self.assertEqual(gp[0], "line-1")
+        attrs = {a[9]: a for a in gp[11]}
+        self.assertEqual(set(attrs), {GEO_KEY, NAME_KEY, DESCRIPTION_KEY})
+        self.assertEqual(attrs[GEO_KEY][6], [None, [[[1.301, 103.849], [1.3012, 103.8492]]]])
+        with self.assertRaises(SyncError):
+            encode_convert_feature(Feature(id="p", kind="point", name="P", description="D", point=(103.85, 1.3)))
+
+    def test_convert_lv_matches_the_proven_iv_envelope(self):
+        feature = Feature(
+            id="line-1",
+            kind="line",
+            name="L",
+            description="D",
+            line=((103.849, 1.301), (103.8492, 1.3012)),
+        )
+        lv = lv_convertfeatures(MID, LAYER, [feature])
+        self.assertEqual(lv[0], MID)
+        self.assertEqual(lv[1:4], [None, None, None])
+        iv = lv[4]
+        self.assertEqual(iv[1][0][0], "line-1")
+        self.assertEqual(iv[3], LAYER)
+
+    def test_sidecar_line_gp_has_empty_fp_at_field_13(self):
+        feature = Feature(
+            id="line-1",
+            kind="line",
+            name="L",
+            description="D",
+            line=((103.849, 1.301), (103.8492, 1.3012)),
+        )
+        gp = encode_sidecar_line_gp(feature)
+        self.assertEqual(len(gp), 13)
+        self.assertEqual(gp[12], [])  # empty FP sidecar
+        geo_attr = [a for a in gp[11] if a[9] == GEO_KEY][0]
         self.assertEqual(geo_attr[6], [None, [[[1.301, 103.849], [1.3012, 103.8492]]]])
 
     def test_updatefeatures_shape_matches_proven_client_wire(self):
@@ -492,6 +591,60 @@ class WireEncoderTests(unittest.TestCase):
         icon = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
         lv = encode_style_rule(MID, LAYER, "f1", icon)
         self.assertNotIn("data:", json.dumps(lv))
+
+
+class WireTestTests(unittest.TestCase):
+    def test_experiment_catalog(self):
+        self.assertEqual(WIRE_TEST_EXPERIMENTS, ("point-single", "points-batch", "line-sidecar", "line-convert"))
+        for experiment in WIRE_TEST_EXPERIMENTS:
+            features = _wire_test_features(experiment)
+            self.assertTrue(features)
+            self.assertTrue(all(f.id.startswith("_sync_wt_") for f in features))
+
+    def test_unknown_experiment_raises(self):
+        with self.assertRaises(SyncError):
+            wire_test_stages("nope", MID, 2, LAYER)
+        with self.assertRaises(SyncError):
+            _wire_test_features("nope")
+
+    def test_point_single_wires(self):
+        stages = wire_test_stages("point-single", MID, 2, LAYER)
+        self.assertEqual([label for label, _ in stages], ["add", "cleanup-delete"])
+        add = stages[0][1]
+        self.assertEqual(add[30][0][1][1][0][0], "_sync_wt_pt_single")
+        self.assertEqual(len(add[30][0][1][1]), 1)  # one GP
+        cleanup = stages[1][1]
+        self.assertEqual(cleanup[30][0][2], [None, ["_sync_wt_pt_single"], LAYER])
+
+    def test_points_batch_is_one_request_with_three_gps(self):
+        stages = wire_test_stages("points-batch", MID, 2, LAYER)
+        add = stages[0][1]
+        gps = add[30][0][1][1]  # XU field 2
+        self.assertEqual(len(gps), 3)  # the multi-GP batch shape, one request
+        self.assertEqual([gp[0] for gp in gps], ["_sync_wt_pt_batch_1", "_sync_wt_pt_batch_2", "_sync_wt_pt_batch_3"])
+
+    def test_line_sidecar_gp_carries_empty_sidecar(self):
+        stages = wire_test_stages("line-sidecar", MID, 2, LAYER)
+        gp = stages[0][1][30][0][1][1][0]
+        self.assertEqual(len(gp), 13)
+        self.assertEqual(gp[12], [])
+        geo_attr = [a for a in gp[11] if a[9] == GEO_KEY][0]
+        self.assertEqual(geo_attr[6], [None, [[[1.3012, 103.849], [1.3014, 103.8492]]]])
+
+    def test_line_convert_stages_use_point_add_then_iv_convert(self):
+        stages = wire_test_stages("line-convert", MID, 2, LAYER)
+        self.assertEqual([label for label, _ in stages], ["add-point", "convert", "cleanup-delete"])
+        seed_gp = stages[0][1][30][0][1][1][0]
+        geo_attr = [a for a in seed_gp[11] if a[9] == GEO_KEY][0]
+        self.assertEqual(geo_attr[6], [[[1.3017, 103.8491]]])  # seed = midpoint, point sP
+        convert_lv = stages[1][1][30][0]
+        self.assertEqual(convert_lv[1:4], [None, None, None])  # iV at lV field 5
+        iv = convert_lv[4]
+        convert_gp = iv[1][0]  # iV field 2 = [GP]
+        self.assertEqual(convert_gp[0], "_sync_wt_line_convert")
+        geo_attr = [a for a in convert_gp[11] if a[9] == GEO_KEY][0]
+        self.assertEqual(geo_attr[6], [None, [[[1.3016, 103.849], [1.3018, 103.8492]]]])  # line sP
+        self.assertEqual(stages[2][1][30][0][2], [None, ["_sync_wt_line_convert"], LAYER])
 
 
 class BatchingTests(unittest.TestCase):
@@ -597,6 +750,21 @@ class CliTests(unittest.TestCase):
 
     def test_linestring_test_id_is_client_scheme(self):
         self.assertRegex(LINESTRING_TEST_ID, r"^_[A-Za-z0-9_-]+$")
+
+    def test_skip_lines_and_allow_lines_are_exclusive(self):
+        parser = build_parser()
+        args = parser.parse_args(["--map-id", MID, "--layer", LAYER, "--from-kml", "x.kml", "--skip-lines"])
+        self.assertTrue(args.skip_lines)
+        with self.assertRaises(SystemExit):  # argparse rejects the combination
+            parser.parse_args(
+                ["--map-id", MID, "--layer", LAYER, "--from-kml", "x.kml", "--skip-lines", "--allow-lines"]
+            )
+
+    def test_wire_test_mode_and_experiment(self):
+        parser = build_parser()
+        args = parser.parse_args(["wire-test", "--map-id", MID, "--layer", LAYER, "--experiment", "points-batch"])
+        self.assertEqual(args.mode, "wire-test")
+        self.assertEqual(args.experiment, "points-batch")
 
 
 if __name__ == "__main__":
