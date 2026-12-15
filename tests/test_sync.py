@@ -1,11 +1,12 @@
 """Offline tests for the erpmap-sync plan/apply pipeline.
 
 Covers the pure logic only - no browser, no network: spec builders (KML +
-joined spine), the plan diff, the canary gate, the proven wire encoders
-(addfeatures XU / updatefeatures iV / setstylerule mM-oM / deletefeatures gT,
-matching the shapes proven live per notes/research/sanctioned-tests-2026-12-13.md
-and the spike note §3.2-3.3), batching, ack parsing and readback
-verification. Map/layer ids here are synthetic placeholders.
+joined spine, points-only surface), the compact base-rate descriptions, the
+plan diff, the canary gate, the proven wire encoders (addfeatures XU /
+updatefeatures iV / setstylerule mM-oM / deletefeatures gT, matching the
+shapes proven live per notes/research/sanctioned-tests-2026-12-13.md and the
+spike note §3.2-3.3), batching, ack parsing and readback verification.
+Map/layer ids here are synthetic placeholders.
 """
 
 import base64
@@ -14,17 +15,20 @@ import hashlib
 import io
 import json
 import shutil
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from erpmap.paths import REPO_ROOT
 from erpmap.sync import (
     DEFAULT_BATCH_SIZE,
+    DEFAULT_ICON_FILE,
+    DEFAULT_ICON_SCALE,
     DESCRIPTION_KEY,
     GEO_KEY,
-    LINESTRING_TEST_ID,
     META_KEY,
     NAME_KEY,
     PLACE_REF_KEY,
@@ -36,23 +40,21 @@ from erpmap.sync import (
     LiveModel,
     SyncError,
     SyncPlan,
-    _feature_geo,
     _wire_test_features,
+    base_rate_table,
     batch_request,
     build_batches,
     build_parser,
     canary_errors,
     encode_add_feature,
-    encode_convert_feature,
     encode_request,
-    encode_sidecar_line_gp,
     encode_style_rule,
     encode_update_feature,
     features_from_joined,
     features_from_kml,
-    lv_convertfeatures,
     lv_deletefeatures,
     lv_updatefeatures,
+    main,
     parse_mutate_ack,
     plan_diff,
     png_size,
@@ -70,6 +72,15 @@ ICON_LAYER = "layer-protected"
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
+
+
+def fake_png(width, height):
+    """IHDR-header-only PNG bytes: png_size reads just the header, and the
+    anchor/scale math only needs the dimensions."""
+    return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + struct.pack(">II", width, height) + b"\x00" * 9
+
+
+FAKE_PNG_128 = fake_png(128, 128)
 
 
 def make_model(layers, proto=2, http_status=200, errors=None):
@@ -138,6 +149,108 @@ class R7Tests(unittest.TestCase):
         self.assertEqual(r7(1.0), 1.0)
 
 
+class IconSpecAnchorTests(unittest.TestCase):
+    """The anchor default is the DISPLAY-space center at scale != 1 (My Maps
+    applies the anchor post-scale; a native center clamps to the displayed
+    edge and reads as "the point shifts on zoom"), and the native center at
+    scale 1, where display space == native space."""
+
+    def test_native_center_at_scale_one(self):
+        self.assertEqual(IconSpec.from_png(PNG_1X1, "x.png").anchor, (0, 0))
+        self.assertEqual(IconSpec.from_png(FAKE_PNG_128, "x.png", scale=1.0).anchor, (64, 64))
+
+    def test_display_space_center_at_other_scales(self):
+        # 128x128 at 0.5: displayed center is (32, 32), NOT the native (64, 64).
+        self.assertEqual(IconSpec.from_png(FAKE_PNG_128, "x.png", scale=0.5).anchor, (32, 32))
+        # The committed 384x100 plate at the approved 0.15: (29, 8), not (192, 50).
+        plate = (REPO_ROOT / DEFAULT_ICON_FILE).read_bytes()
+        self.assertEqual(png_size(plate), (384, 100))
+        self.assertEqual(IconSpec.from_png(plate, DEFAULT_ICON_FILE, scale=0.15).anchor, (29, 8))
+
+    def test_anchor_clamps_to_at_least_one_pixel(self):
+        # A tiny displayed icon: round(2*0.15/2) == 0 must clamp to 1.
+        self.assertEqual(IconSpec.from_png(fake_png(2, 3), "x.png", scale=0.15).anchor, (1, 1))
+
+    def test_explicit_anchor_wins(self):
+        icon = IconSpec.from_png(FAKE_PNG_128, "x.png", scale=0.5, anchor=(5, 7))
+        self.assertEqual(icon.anchor, (5, 7))
+
+
+class BaseRateTableTests(unittest.TestCase):
+    """Compact tap-card descriptions: charged bands only, consecutive
+    same-rate bands collapsed, weekday-only footer (see RatesSourceCanaryTests
+    for the source guard behind the footer claim)."""
+
+    def test_charged_bands_collapse_and_get_the_footer(self):
+        entry = {
+            "day_type": "weekdays",
+            "schedule": [
+                {"start": "07:30", "end": "08:00", "slot": "07:30 - 08:00", "base_rate": 1.5},
+                {"start": "08:00", "end": "08:30", "slot": "08:00 - 08:30", "base_rate": 1.5},
+                {"start": "08:30", "end": "09:00", "slot": "08:30 - 09:00", "base_rate": 0.0},  # off-peak: filtered
+                {"start": "11:00", "end": "11:05", "slot": "11:00 - 11:05", "base_rate": 0.5},
+                {"start": "11:05", "end": "11:25", "slot": "11:05 - 11:25", "base_rate": 0.5},
+            ],
+        }
+        self.assertEqual(
+            base_rate_table(entry),
+            "weekdays · 1PCU base\n"
+            "07:30 - 08:30  $1.50\n"  # adjacent same-rate run collapsed
+            "11:00 - 11:25  $0.50\n"  # the sanctioned example: 11:00-11:05 + 11:05-11:25
+            "free otherwise · no ERP on Sat, Sun & public holidays",
+        )
+
+    def test_differing_rates_and_non_adjacent_bands_stay_separate(self):
+        entry = {
+            "schedule": [  # no day_type -> "all days"
+                {"start": "08:00", "end": "09:00", "slot": "08:00 - 09:00", "base_rate": 1.0},
+                {"start": "09:00", "end": "10:00", "slot": "09:00 - 10:00", "base_rate": 2.0},  # other rate
+                # same rate, but NOT adjacent: stays separate
+                {"start": "11:00", "end": "12:00", "slot": "11:00 - 12:00", "base_rate": 1.0},
+            ],
+        }
+        self.assertEqual(
+            base_rate_table(entry),
+            "all days · 1PCU base\n"
+            "08:00 - 09:00  $1.00\n"
+            "09:00 - 10:00  $2.00\n"
+            "11:00 - 12:00  $1.00\n"
+            "free otherwise · no ERP on Sat, Sun & public holidays",
+        )
+
+    def test_band_without_times_falls_back_to_its_slot_text(self):
+        entry = {"schedule": [{"slot": "08:00 - 09:00", "base_rate": 1.0}]}
+        self.assertEqual(
+            base_rate_table(entry),
+            "all days · 1PCU base\n08:00 - 09:00  $1.00\nfree otherwise · no ERP on Sat, Sun & public holidays",
+        )
+
+    def test_free_all_day_case(self):
+        entry = {
+            "day_type": "weekdays",
+            "schedule": [{"start": "07:30", "end": "09:00", "slot": "07:30 - 09:00", "base_rate": 0.0}],
+        }
+        self.assertEqual(base_rate_table(entry), "weekdays · 1PCU base\nfree all day")
+
+
+class RatesSourceCanaryTests(unittest.TestCase):
+    """base_rate_table's charged footer says "no ERP on Sat, Sun & public
+    holidays" — only correct while the rates source declares weekday-only
+    charging. A future source adding weekend day types must fail here,
+    loudly, instead of shipping a stale single-day-type claim."""
+
+    RATES_PATH = REPO_ROOT / "data" / "erp" / "gantry-rates-2026-11-23.json"
+
+    def test_source_declares_weekdays_only(self):
+        data = json.loads(self.RATES_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(data["day_types_covered"], ["weekdays"])
+
+    def test_every_gantry_entry_is_weekdays(self):
+        data = json.loads(self.RATES_PATH.read_text(encoding="utf-8"))
+        day_types = {entry.get("day_type") for entry in data["gantries"].values()}
+        self.assertEqual(day_types, {"weekdays"})
+
+
 class ResolveIconTests(unittest.TestCase):
     def test_prefers_git_show_of_the_href_ref(self):
         calls = []
@@ -202,44 +315,27 @@ class KmlSpecTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def test_points_and_lines_with_slug_ids(self):
+    def test_points_only_with_counted_line_skips(self):
         with mock.patch("erpmap.sync.resolve_icon_bytes", return_value=PNG_1X1):
-            features, skipped = features_from_kml(self.write_kml(), allow_lines=True)
-        self.assertEqual(skipped, [])
-        self.assertEqual(len(features), 3)
-        point, line, dup = features
-        self.assertEqual(point.kind, "point")
+            features, skipped = features_from_kml(self.write_kml())
+        self.assertEqual(skipped, ["V2 · 1 · Victoria Street"])  # counted note, never an error
+        self.assertEqual(len(features), 2)
+        point, dup = features
         self.assertEqual(point.point, (103.8484, 1.3058))
         self.assertEqual(point.name, "V1 · 1 · Victoria Street")
         self.assertEqual(point.description, "plate")
         self.assertEqual(point.id, "v1-1-victoria-street")
         self.assertIsNotNone(point.icon)
-        self.assertEqual(point.icon.anchor, (0, 0))  # 1x1 fixture png -> center
-        self.assertEqual(line.kind, "line")
-        self.assertIsNone(line.point)  # lines carry vertices only (seed_point() derives the anchor)
-        self.assertEqual(line.line, ((103.8484475, 1.3029581), (103.8483524, 1.3030418)))
+        self.assertEqual(point.icon.anchor, (0, 0))  # 1x1 fixture png at scale 1 -> native center
         self.assertEqual(dup.id, "v1-1-victoria-street-2")  # deterministic dedup
-        self.assertEqual(len({f.id for f in features}), 3)
-
-    def test_skip_lines_drops_line_placemarks_without_the_gate(self):
-        with mock.patch("erpmap.sync.resolve_icon_bytes", return_value=PNG_1X1):
-            features, skipped = features_from_kml(self.write_kml(), allow_lines=False, skip_lines=True)
-        self.assertEqual(skipped, ["V2 · 1 · Victoria Street"])
-        self.assertEqual([f.kind for f in features], ["point", "point"])
-        self.assertEqual([f.id for f in features], ["v1-1-victoria-street", "v1-1-victoria-street-2"])
-
-    def test_lines_require_allow_lines(self):
-        with self.assertRaises(SyncError) as ctx:
-            features_from_kml(self.write_kml(), allow_lines=False)
-        message = str(ctx.exception)
-        self.assertIn("--allow-lines", message)
-        self.assertIn("--skip-lines", message)  # the points-only default is pointed out too
+        self.assertIsNone(dup.icon)  # no IconStyle href -> no icon
+        self.assertEqual(len({f.id for f in features}), 2)
 
     def test_missing_file_fails_loudly(self):
         with self.assertRaises(SyncError):
-            features_from_kml(Path("/nonexistent/x.kml"), allow_lines=True)
+            features_from_kml(Path("/nonexistent/x.kml"))
 
-    def test_unsupported_geometry_fails_loudly(self):
+    def test_placemark_without_point_geometry_fails_loudly(self):
         kml = (
             '<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2">'
             "<Document><Placemark><name>p</name>"
@@ -247,7 +343,7 @@ class KmlSpecTests(unittest.TestCase):
             "</LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>"
         )
         with self.assertRaises(SyncError):
-            features_from_kml(self.write_kml(kml), allow_lines=True)
+            features_from_kml(self.write_kml(kml))
 
 
 JOIN_FIXTURE = {
@@ -275,6 +371,16 @@ JOIN_FIXTURE = {
             "shp_record": None,
             "stale": False,
         },
+        {
+            "gantry_id": 3,
+            "location": "King Alberts Avenue",
+            "status": "matched",
+            "match_source": "auto",
+            "distance_m": 1.2,
+            "shp_record": None,
+            "stale": False,
+            "geometry": [[103.8568, 1.30036], [103.8567, 1.30045]],
+        },
     ],
 }
 RATES_FIXTURE = {
@@ -284,41 +390,77 @@ RATES_FIXTURE = {
             "day_type": "weekdays",
             "location": "Victoria Street",
             "schedule": [
-                {"start": "08:00", "end": "08:05", "base_rate": 1.0},
-                {"start": "08:05", "end": "09:00", "base_rate": 0.5},
+                {"start": "08:00", "end": "08:05", "slot": "08:00 - 08:05", "base_rate": 1.0},
+                {"start": "08:05", "end": "09:00", "slot": "08:05 - 09:00", "base_rate": 0.5},
+            ],
+        },
+        "3": {
+            "day_type": "weekdays",
+            "location": "King Alberts Avenue",
+            "schedule": [
+                {"start": "07:30", "end": "09:00", "slot": "07:30 - 09:00", "base_rate": 0.0},
             ],
         },
     },
 }
-MANIFEST_FIXTURE = [
-    {"file": "assets/erp-icons/erp-arrow-n.png", "compass": "N", "bearing_degrees": 0.0, "note": "n"},
-]
 
 
 class JoinedSpecTests(unittest.TestCase):
-    def build(self, joined=JOIN_FIXTURE, rates=RATES_FIXTURE, manifest=MANIFEST_FIXTURE):
+    def build(self, joined=JOIN_FIXTURE, rates=RATES_FIXTURE, **kwargs):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
         paths = {}
-        for name, payload in (("joined", joined), ("rates", rates), ("manifest", manifest)):
+        for name, payload in (("joined", joined), ("rates", rates)):
             path = tmp / f"{name}.json"
             path.write_text(json.dumps(payload), encoding="utf-8")
             paths[name] = path
-        return features_from_joined(paths["joined"], paths["rates"], paths["manifest"])
+        return features_from_joined(paths["joined"], paths["rates"], **kwargs)
 
-    def test_midpoint_points_with_icons_and_gaps(self):
+    def test_midpoint_points_with_plate_and_compact_descriptions(self):
         features, gaps = self.build()
-        self.assertEqual([f.id for f in features], ["erp-gantry-1"])
-        feature = features[0]
-        self.assertEqual(feature.kind, "point")
-        self.assertEqual(feature.point, ((103.8558 + 103.8557) / 2, (1.30036 + 1.30045) / 2))
-        self.assertEqual(feature.name, "1 · Victoria Street")
-        self.assertIn("weekdays 1PCU rates (effective 2026-11-23)", feature.description)
-        self.assertIn("S$1.00 08:00-08:05", feature.description)
-        self.assertIsNotNone(feature.icon)
-        self.assertEqual(feature.icon.source, "assets/erp-icons/erp-arrow-n.png")
-        self.assertEqual(feature.icon.scale, 1.0)
+        self.assertEqual([f.id for f in features], ["erp-gantry-1", "erp-gantry-3"])
+        one, three = features
+        self.assertEqual(one.point, ((103.8558 + 103.8557) / 2, (1.30036 + 1.30045) / 2))
+        self.assertEqual(one.name, "1 · Victoria Street")
+        self.assertEqual(
+            one.description,
+            "weekdays · 1PCU base\n"
+            "08:00 - 08:05  $1.00\n"
+            "08:05 - 09:00  $0.50\n"
+            "free otherwise · no ERP on Sat, Sun & public holidays",
+        )
+        self.assertEqual(three.description, "weekdays · 1PCU base\nfree all day")
         self.assertEqual([g["gantry_id"] for g in gaps], [2])  # gaps reported, never placed
+        # The approved plate look is the default for EVERY feature: the E|R|P
+        # sign plate at 0.15 with the display-space-center anchor.
+        plate = (REPO_ROOT / DEFAULT_ICON_FILE).read_bytes()
+        width, height = png_size(plate)
+        self.assertEqual((width, height), (384, 100))
+        for feature in features:
+            self.assertEqual(feature.icon.source, DEFAULT_ICON_FILE)
+            self.assertEqual(feature.icon.scale, DEFAULT_ICON_SCALE)
+            self.assertEqual(feature.icon.scale, 0.15)
+            self.assertEqual(feature.icon.anchor, (max(1, round(width * 0.15 / 2)), max(1, round(height * 0.15 / 2))))
+            self.assertEqual(feature.icon.b64, base64.b64encode(plate).decode("ascii"))
+
+    def test_icon_file_override_applies_to_every_feature(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        override = tmp / "custom-marker.png"
+        override.write_bytes(FAKE_PNG_128)
+        features, _ = self.build(icon_override=override)
+        self.assertEqual(len(features), 2)
+        for feature in features:
+            self.assertEqual(feature.icon.source, "custom-marker.png")
+            self.assertEqual(feature.icon.b64, base64.b64encode(FAKE_PNG_128).decode("ascii"))
+            self.assertEqual(feature.icon.scale, DEFAULT_ICON_SCALE)
+
+    def test_icon_scale_override(self):
+        features, _ = self.build(icon_scale=0.3)
+        width, height = png_size((REPO_ROOT / DEFAULT_ICON_FILE).read_bytes())
+        for feature in features:
+            self.assertEqual(feature.icon.scale, 0.3)
+            self.assertEqual(feature.icon.anchor, (max(1, round(width * 0.3 / 2)), max(1, round(height * 0.3 / 2))))
 
     def test_effective_date_mismatch_fails(self):
         bad = json.loads(json.dumps(RATES_FIXTURE))
@@ -335,7 +477,7 @@ class JoinedSpecTests(unittest.TestCase):
 
 class PlanDiffTests(unittest.TestCase):
     def feature(self, fid, name="n", description="d", point=(103.85, 1.30), icon=None, rate=None):
-        return Feature(id=fid, kind="point", name=name, description=description, point=point, icon=icon, rate=rate)
+        return Feature(id=fid, name=name, description=description, point=point, icon=icon, rate=rate)
 
     def test_adds_updates_deletes_and_unchanged(self):
         live = {
@@ -428,7 +570,7 @@ class WireEncoderTests(unittest.TestCase):
                 encode_request(MID, proto, [])
 
     def test_addfeatures_point_shape_matches_proven_test1_wire(self):
-        feature = Feature(id="feat-1", kind="point", name="N", description="D", point=(103.85, 1.30))
+        feature = Feature(id="feat-1", name="N", description="D", point=(103.85, 1.30))
         lv = [MID, [None, [encode_add_feature(feature)], None, LAYER]]
         request = encode_request(MID, 2, [lv])
         self.assertEqual(request[30][0][0], MID)
@@ -450,104 +592,8 @@ class WireEncoderTests(unittest.TestCase):
             self.assertEqual(attr[7], 1)  # set-flag
             self.assertEqual(len(attr), 10)
 
-    def test_addfeatures_line_geometry_uses_sp_field2_qp(self):
-        # The line sP shape (field 2 = repeated qP) — used by the convert step
-        # and the direct line-add experiment wire, NOT by the default add.
-        feature = Feature(
-            id="line-1",
-            kind="line",
-            name="L",
-            description="D",
-            line=((103.849, 1.301), (103.8492, 1.3012)),
-        )
-        self.assertEqual(feature.wire_coords(), [None, [[[1.301, 103.849], [1.3012, 103.8492]]]])
-        # The direct line-add wire (linestring-test) overrides the geometry:
-        gp = encode_add_feature(feature, typed_geometry=feature.wire_coords())
-        geo_attr = [a for a in gp[11] if a[9] == GEO_KEY][0]
-        self.assertEqual(geo_attr[6], [None, [[[1.301, 103.849], [1.3012, 103.8492]]]])
-
-    def test_addfeatures_line_feature_defaults_to_seed_point(self):
-        # addfeatures is point-only server-side (a line geometry got HTTP 400
-        # on 2026-12-14): the default add geometry is the feature's point.
-        feature = Feature(
-            id="line-1",
-            kind="line",
-            name="L",
-            description="D",
-            point=(103.8491, 1.3011),
-            line=((103.849, 1.301), (103.8492, 1.3012)),
-        )
-        gp = encode_add_feature(feature)
-        geo_attr = [a for a in gp[11] if a[9] == GEO_KEY][0]
-        self.assertEqual(geo_attr[6], [[[1.3011, 103.8491]]])  # point sP, [lat, lng]
-
-    def test_addfeatures_without_any_geometry_fails_loudly(self):
-        feature = Feature(id="x", kind="line", name="L", description="D", line=((103.849, 1.301), (103.8492, 1.3012)))
-        with self.assertRaises(SyncError):
-            encode_add_feature(feature)  # no point: the seed-point default has nothing to add
-
-    def test_seed_point_is_the_line_midpoint(self):
-        point_feature = Feature(id="p", kind="point", name="P", description="D", point=(103.85, 1.3))
-        self.assertEqual(point_feature.seed_point(), (103.85, 1.3))
-        line_feature = Feature(
-            id="l",
-            kind="line",
-            name="L",
-            description="D",
-            line=((103.8490, 1.3010), (103.8492, 1.3012)),
-        )
-        lon, lat = line_feature.seed_point()
-        self.assertAlmostEqual(lon, 103.8491, places=9)  # float midpoint of the endpoints
-        self.assertAlmostEqual(lat, 1.3011, places=9)
-
-    def test_convert_gp_carries_line_geometry_and_fields(self):
-        feature = Feature(
-            id="line-1",
-            kind="line",
-            name="L",
-            description="D",
-            line=((103.849, 1.301), (103.8492, 1.3012)),
-        )
-        gp = encode_convert_feature(feature)
-        self.assertEqual(len(gp), 12)
-        self.assertEqual(gp[0], "line-1")
-        attrs = {a[9]: a for a in gp[11]}
-        self.assertEqual(set(attrs), {GEO_KEY, NAME_KEY, DESCRIPTION_KEY})
-        self.assertEqual(attrs[GEO_KEY][6], [None, [[[1.301, 103.849], [1.3012, 103.8492]]]])
-        with self.assertRaises(SyncError):
-            encode_convert_feature(Feature(id="p", kind="point", name="P", description="D", point=(103.85, 1.3)))
-
-    def test_convert_lv_matches_the_proven_iv_envelope(self):
-        feature = Feature(
-            id="line-1",
-            kind="line",
-            name="L",
-            description="D",
-            line=((103.849, 1.301), (103.8492, 1.3012)),
-        )
-        lv = lv_convertfeatures(MID, LAYER, [feature])
-        self.assertEqual(lv[0], MID)
-        self.assertEqual(lv[1:4], [None, None, None])
-        iv = lv[4]
-        self.assertEqual(iv[1][0][0], "line-1")
-        self.assertEqual(iv[3], LAYER)
-
-    def test_sidecar_line_gp_has_empty_fp_at_field_13(self):
-        feature = Feature(
-            id="line-1",
-            kind="line",
-            name="L",
-            description="D",
-            line=((103.849, 1.301), (103.8492, 1.3012)),
-        )
-        gp = encode_sidecar_line_gp(feature)
-        self.assertEqual(len(gp), 13)
-        self.assertEqual(gp[12], [])  # empty FP sidecar
-        geo_attr = [a for a in gp[11] if a[9] == GEO_KEY][0]
-        self.assertEqual(geo_attr[6], [None, [[[1.301, 103.849], [1.3012, 103.8492]]]])
-
     def test_updatefeatures_shape_matches_proven_client_wire(self):
-        feature = Feature(id="m1", kind="point", name="new", description="d", point=(103.85, 1.3))
+        feature = Feature(id="m1", name="new", description="d", point=(103.85, 1.3))
         lv = lv_updatefeatures(MID, LAYER, [(feature, {"name": ("old", "new")})])
         self.assertEqual(lv[0], MID)
         self.assertEqual(lv[1:4], [None, None, None])
@@ -562,14 +608,14 @@ class WireEncoderTests(unittest.TestCase):
             encode_update_feature(feature, {})
 
     def test_updatefeatures_includes_rate_when_changed(self):
-        feature = Feature(id="m1", kind="point", name="n", description="d", point=(103.85, 1.3), rate="$2")
+        feature = Feature(id="m1", name="n", description="d", point=(103.85, 1.3), rate="$2")
         gp = encode_update_feature(feature, {"rate": ("$1", "$2")})
         attrs = gp[11]
         self.assertEqual(attrs[0][9], RATE_KEY)
         self.assertEqual(attrs[0][4], "$2")
 
     def test_setstylerule_shape_matches_proven_test2b_wire(self):
-        icon = IconSpec(b64="QUJDREVG", anchor=(16, 16), scale=0.25, source="erp-arrow-n.png")
+        icon = IconSpec(b64="QUJDREVG", anchor=(16, 16), scale=0.25, source="erp-sign-plate.png")
         lv = encode_style_rule(MID, LAYER, "feat-1", icon)
         self.assertEqual(lv[0], MID)
         self.assertEqual(len(lv), 30)
@@ -600,7 +646,7 @@ class WireEncoderTests(unittest.TestCase):
 
 class WireTestTests(unittest.TestCase):
     def test_experiment_catalog(self):
-        self.assertEqual(WIRE_TEST_EXPERIMENTS, ("point-single", "points-batch", "line-sidecar", "line-convert"))
+        self.assertEqual(WIRE_TEST_EXPERIMENTS, ("point-single", "points-batch"))
         for experiment in WIRE_TEST_EXPERIMENTS:
             features = _wire_test_features(experiment)
             self.assertTrue(features)
@@ -628,45 +674,15 @@ class WireTestTests(unittest.TestCase):
         self.assertEqual(len(gps), 3)  # the multi-GP batch shape, one request
         self.assertEqual([gp[0] for gp in gps], ["_sync_wt_pt_batch_1", "_sync_wt_pt_batch_2", "_sync_wt_pt_batch_3"])
 
-    def test_line_sidecar_gp_carries_empty_sidecar(self):
-        stages = wire_test_stages("line-sidecar", MID, 2, LAYER)
-        gp = stages[0][1][30][0][1][1][0]
-        self.assertEqual(len(gp), 13)
-        self.assertEqual(gp[12], [])
-        geo_attr = [a for a in gp[11] if a[9] == GEO_KEY][0]
-        self.assertEqual(geo_attr[6], [None, [[[1.3012, 103.849], [1.3014, 103.8492]]]])
 
-    def test_line_convert_stages_use_point_add_then_iv_convert(self):
-        stages = wire_test_stages("line-convert", MID, 2, LAYER)
-        self.assertEqual([label for label, _ in stages], ["add-point", "convert", "cleanup-delete"])
-        seed_gp = stages[0][1][30][0][1][1][0]
-        geo_attr = [a for a in seed_gp[11] if a[9] == GEO_KEY][0]
-        self.assertEqual(geo_attr[6], [[[1.3017, 103.8491]]])  # seed = midpoint, point sP
-        convert_lv = stages[1][1][30][0]
-        self.assertEqual(convert_lv[1:4], [None, None, None])  # iV at lV field 5
-        iv = convert_lv[4]
-        convert_gp = iv[1][0]  # iV field 2 = [GP]
-        self.assertEqual(convert_gp[0], "_sync_wt_line_convert")
-        geo_attr = [a for a in convert_gp[11] if a[9] == GEO_KEY][0]
-        self.assertEqual(geo_attr[6], [None, [[[1.3016, 103.849], [1.3018, 103.8492]]]])  # line sP
-        self.assertEqual(stages[2][1][30][0][2], [None, ["_sync_wt_line_convert"], LAYER])
+class RunWireTestTests(unittest.TestCase):
+    """run_wire_test verdict for point-single, driven by a scripted transport.
 
-
-class RunWireTestLineConvertTests(unittest.TestCase):
-    """run_wire_test verdict for line-convert, driven by a scripted transport.
-
-    The verdict must reflect the readback model, not just the ack: a convert
-    the server acks but silently leaves as a point must FAIL, and one that
-    really lands the line geometry must PASS.
+    The verdict reflects the readback model, not just the acks: the target
+    layer must end empty and the protected layers untouched.
     """
 
-    CONVERT_ID = "_sync_wt_line_convert"
-
-    def setUp(self):
-        self.line_feature = _wire_test_features("line-convert")[0]
-        expected = _feature_geo(self.line_feature)
-        self.line_geo = {"type": expected[0], "coords": expected[1]}
-        self.seed_geo = {"type": "point", "coords": [[1.3017, 103.8491]]}
+    POINT_ID = "_sync_wt_pt_single"
 
     def transport(self, reads, writes):
         class FakeTransport:
@@ -686,7 +702,7 @@ class RunWireTestLineConvertTests(unittest.TestCase):
 
     def run_probe(self, reads, writes):
         transport = self.transport(reads, writes)
-        args = SimpleNamespace(experiment="line-convert", map_id=MID, layer=LAYER, protect=[ICON_LAYER])
+        args = SimpleNamespace(experiment="point-single", map_id=MID, layer=LAYER, protect=[ICON_LAYER])
         with mock.patch("erpmap.sync._append_wire_test_note") as note_mock, contextlib.redirect_stdout(io.StringIO()):
             code = run_wire_test(args, transport)
         return code, transport, note_mock
@@ -698,62 +714,63 @@ class RunWireTestLineConvertTests(unittest.TestCase):
             "body": ')]}\'\n\n[[["mp.m",0,null,[["mp.s",0]],null,[1797243432,289314000]],["e",2,null,null,87]]]',
         }
 
+    def not_ok(self):
+        return {
+            "httpStatus": 200,
+            "bytes": 87,
+            "body": ')]}\'\n\n[[["mp.m",1,null,null,null,null,[0,0]],["e",2,null,null,87]]]',
+        }
+
     def model(self, markers):
         return make_model([target_layer(markers=markers), protected_layer()])
 
-    def marker(self, geo):
-        return [live_marker(self.CONVERT_ID, name="SYNC-WT-LINE-CONVERT", description="d", geo=geo)]
+    def marker(self):
+        return [
+            live_marker(
+                self.POINT_ID,
+                name="SYNC-WT-PT-SINGLE",
+                description="d",
+                geo=point_geo(1.301, 103.849),
+            )
+        ]
 
-    def test_convert_that_lands_the_line_passes(self):
+    def test_clean_run_passes(self):
         reads = [
             self.model([]),  # canary: empty
-            self.model(self.marker(self.seed_geo)),  # after add-point
-            self.model(self.marker(self.line_geo)),  # after convert: geometry is now the line
-            self.model(self.marker(self.line_geo)),  # before cleanup
+            self.model(self.marker()),  # after add: the point landed
+            self.model(self.marker()),  # before cleanup: still present
             self.model([]),  # final: cleaned
         ]
-        writes = [self.ok(), self.ok(), self.ok()]  # add-point, convert, cleanup-delete
+        writes = [self.ok(), self.ok()]  # add, cleanup-delete
         code, transport, note_mock = self.run_probe(reads, writes)
         self.assertEqual(code, 0)
         self.assertEqual(note_mock.call_args[0][1], "PASS")
-        self.assertEqual(len(transport.write_calls), 3)
+        self.assertEqual(len(transport.write_calls), 2)
 
-    def test_convert_acked_but_left_a_point_fails(self):
+    def test_failed_add_fails_the_verdict(self):
         reads = [
             self.model([]),  # canary: empty
-            self.model(self.marker(self.seed_geo)),  # after add-point
-            self.model(self.marker(self.seed_geo)),  # after convert: STILL a point (silent no-op)
-            self.model(self.marker(self.seed_geo)),  # before cleanup
-            self.model([]),  # final: cleaned
-        ]
-        writes = [self.ok(), self.ok(), self.ok()]  # every ack is ok, yet the verdict must fail
-        code, transport, note_mock = self.run_probe(reads, writes)
-        self.assertEqual(code, 1)
-        verdict = note_mock.call_args[0][1]
-        final_errors = note_mock.call_args[0][3]
-        self.assertEqual(verdict, "FAIL")
-        self.assertTrue(any("geometry after convert" in e for e in final_errors), final_errors)
-        self.assertEqual(len(transport.write_calls), 3)  # cleanup still ran (self-cleaning)
-
-    def test_convert_vanished_feature_fails(self):
-        reads = [
-            self.model([]),  # canary: empty
-            self.model(self.marker(self.seed_geo)),  # after add-point
-            self.model([]),  # after convert: feature vanished
+            self.model([]),  # after add: nothing landed
             self.model([]),  # before cleanup: nothing to delete
             self.model([]),  # final: empty
         ]
-        writes = [self.ok(), self.ok()]  # add-point, convert (cleanup skipped: nothing landed)
+        writes = [self.not_ok()]  # the add ack is not ok
         code, transport, note_mock = self.run_probe(reads, writes)
         self.assertEqual(code, 1)
         self.assertEqual(note_mock.call_args[0][1], "FAIL")
-        self.assertTrue(any("vanished" in e for e in note_mock.call_args[0][3]))
-        self.assertEqual(len(transport.write_calls), 2)  # no cleanup write (nothing present)
+        self.assertEqual(len(transport.write_calls), 1)  # no cleanup write (nothing landed)
+
+    def test_non_empty_test_layer_fails_the_canary(self):
+        reads = [self.model(self.marker())]  # canary: not empty
+        writes = []
+        code, transport, _ = self.run_probe(reads, writes)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(transport.write_calls), 0)  # refused before any write
 
 
 class BatchingTests(unittest.TestCase):
     def feature(self, fid):
-        return Feature(id=fid, kind="point", name=fid, description="d", point=(103.85, 1.3))
+        return Feature(id=fid, name=fid, description="d", point=(103.85, 1.3))
 
     def test_order_and_caps(self):
         plan = SyncPlan(
@@ -796,14 +813,14 @@ class AckTests(unittest.TestCase):
 
 class ReadbackTests(unittest.TestCase):
     def test_add_readback_ok(self):
-        feature = Feature(id="f1", kind="point", name="N", description="D", point=(103.85, 1.3))
+        feature = Feature(id="f1", name="N", description="D", point=(103.85, 1.3))
         marker = live_marker("f1", name="N", description="D", geo=point_geo(1.3, 103.85))
         model = make_model([target_layer(markers=[marker]), protected_layer()])
         errors = verify_readback(model, LAYER, Batch("add", [feature]), {"f1"}, {ICON_LAYER: 55})
         self.assertEqual(errors, [])
 
     def test_add_readback_detects_missing_and_drift(self):
-        feature = Feature(id="f1", kind="point", name="N", description="D", point=(103.85, 1.3))
+        feature = Feature(id="f1", name="N", description="D", point=(103.85, 1.3))
         wrong_geo = live_marker("f1", name="N", description="D", geo=point_geo(9.9, 9.9))
         model = make_model([target_layer(markers=[wrong_geo])])
         errors = verify_readback(model, LAYER, Batch("add", [feature]), {"f1"}, {})
@@ -852,23 +869,35 @@ class CliTests(unittest.TestCase):
         args = parser.parse_args(["apply", "--map-id", MID, "--layer", LAYER, "--from-joined"])
         self.assertEqual(args.mode, "apply")
 
-    def test_linestring_test_id_is_client_scheme(self):
-        self.assertRegex(LINESTRING_TEST_ID, r"^_[A-Za-z0-9_-]+$")
-
-    def test_skip_lines_and_allow_lines_are_exclusive(self):
-        parser = build_parser()
-        args = parser.parse_args(["--map-id", MID, "--layer", LAYER, "--from-kml", "x.kml", "--skip-lines"])
-        self.assertTrue(args.skip_lines)
-        with self.assertRaises(SystemExit):  # argparse rejects the combination
-            parser.parse_args(
-                ["--map-id", MID, "--layer", LAYER, "--from-kml", "x.kml", "--skip-lines", "--allow-lines"]
-            )
-
     def test_wire_test_mode_and_experiment(self):
         parser = build_parser()
         args = parser.parse_args(["wire-test", "--map-id", MID, "--layer", LAYER, "--experiment", "points-batch"])
         self.assertEqual(args.mode, "wire-test")
         self.assertEqual(args.experiment, "points-batch")
+
+    def test_icon_file_parsed_and_refused_without_from_joined(self):
+        parser = build_parser()
+        args = parser.parse_args(["--map-id", MID, "--layer", LAYER, "--from-joined", "--icon-file", "icon.png"])
+        self.assertEqual(args.icon_file, "icon.png")
+        # main() refuses --icon-file outside --from-joined before any transport is built.
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = main(["--map-id", MID, "--layer", LAYER, "--from-kml", "x.kml", "--icon-file", "icon.png"])
+        self.assertEqual(code, 1)
+        self.assertIn("--from-joined", err.getvalue())
+
+    def test_line_surface_is_gone(self):
+        parser = build_parser()
+        args = parser.parse_args(["--map-id", MID, "--layer", LAYER, "--from-joined"])
+        for gone in ("allow_lines", "skip_lines", "manifest"):
+            self.assertFalse(hasattr(args, gone), f"--{gone.replace('_', '-')} must be gone from the surface")
+        for bad in (
+            ["--map-id", MID, "--layer", LAYER, "--from-joined", "--allow-lines"],
+            ["--map-id", MID, "--layer", LAYER, "--from-joined", "--skip-lines"],
+            ["--map-id", MID, "--layer", LAYER, "--from-joined", "--manifest", "x.json"],
+            ["linestring-test", "--map-id", MID, "--layer", LAYER],
+        ):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args(bad)
 
 
 if __name__ == "__main__":

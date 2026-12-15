@@ -11,7 +11,7 @@ Use a **transverse gate** from edge to edge of the charged carriageway and a **s
 
 ## Representation decision (December 2026)
 
-The design-test round compared four gantry representations side by side: a small directionless ERP plate (V1), the bare transverse line (V2), the line stroke with an offset plate (V3), and the clog-style wide plate with a directional badge (V4). Verdict (2026-12-15, with zoom screenshots): production markers are the small directional ERP+arrow badge — 128x128, anchor [64,64], scale 1.0, the production spec's default icon treatment, unchanged. The wide-plate treatment and the plate-size variants are retired: at working zooms they read far too large.
+The design-test round compared four gantry representations side by side: a small directionless ERP plate (V1), the bare transverse line (V2), the line stroke with an offset plate (V3), and the clog-style wide plate with a directional badge (V4). Verdict (2026-12-15, with zoom screenshots): the product look is the E|R|P sign-plate logo (`assets/erp-icons/erp-sign-plate.png`) at scale 0.15 with a display-space-center anchor and a compact base-rate description — the `erpmap-sync --from-joined` production default. The wide-plate treatment and the larger plate sizes are retired: at working zooms they read far too large. Lines are not required: the sync surface is points-only (every programmatic line wire was server-rejected with HTTP 400), and the KML importer remains the manual path should line geometry ever be needed.
 
 ## Placing the mark
 
