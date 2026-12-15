@@ -9,6 +9,10 @@ Use a **transverse gate** from edge to edge of the charged carriageway and a **s
 | Pin | A compact, tappable overview marker | The icon can obscure a median or ramp and cannot show lane coverage. |
 | Area box | An area of interest | A fill can imply that the whole area is charged, including nearby or vertically overlapping roads. |
 
+## Representation decision (December 2026)
+
+The design-test round compared four gantry representations side by side: a small directionless ERP plate (V1), the bare transverse line (V2), the line stroke with an offset plate (V3), and the clog-style wide plate with a directional badge (V4). Verdict (2026-12-15, with zoom screenshots): production markers are the small directional ERP+arrow badge — 128x128, anchor [64,64], scale 1.0, the production spec's default icon treatment, unchanged. The wide-plate treatment and the plate-size variants are retired: at working zooms they read far too large.
+
 ## Placing the mark
 
 - Start with LTA’s gantry or charging-location ID and direction, then verify the crossing and served lanes against current road alignment and signs. DataMall’s September 2026 gantry dataset represents physical structures as lines across carriageways. The rate table also groups some IDs under one rate column. Verify each physical crossing separately. [LTA DataMall](https://datamall.lta.gov.sg/content/datamall/en/static-data.html) · [LTA rate table](https://onemotoring.lta.gov.sg/content/dam/onemotoring/Driving/ERP/ERP_rates_tables/2026.11.21-ERP%20Rates_23%20Nov%20to%2031%20Dec%202026.pdf)

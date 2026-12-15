@@ -9,12 +9,15 @@ verification. Map/layer ids here are synthetic placeholders.
 """
 
 import base64
+import contextlib
 import hashlib
+import io
 import json
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from erpmap.sync import (
@@ -33,6 +36,7 @@ from erpmap.sync import (
     LiveModel,
     SyncError,
     SyncPlan,
+    _feature_geo,
     _wire_test_features,
     batch_request,
     build_batches,
@@ -54,6 +58,7 @@ from erpmap.sync import (
     png_size,
     r7,
     resolve_icon_bytes,
+    run_wire_test,
     verify_readback,
     wire_test_stages,
 )
@@ -645,6 +650,105 @@ class WireTestTests(unittest.TestCase):
         geo_attr = [a for a in convert_gp[11] if a[9] == GEO_KEY][0]
         self.assertEqual(geo_attr[6], [None, [[[1.3016, 103.849], [1.3018, 103.8492]]]])  # line sP
         self.assertEqual(stages[2][1][30][0][2], [None, ["_sync_wt_line_convert"], LAYER])
+
+
+class RunWireTestLineConvertTests(unittest.TestCase):
+    """run_wire_test verdict for line-convert, driven by a scripted transport.
+
+    The verdict must reflect the readback model, not just the ack: a convert
+    the server acks but silently leaves as a point must FAIL, and one that
+    really lands the line geometry must PASS.
+    """
+
+    CONVERT_ID = "_sync_wt_line_convert"
+
+    def setUp(self):
+        self.line_feature = _wire_test_features("line-convert")[0]
+        expected = _feature_geo(self.line_feature)
+        self.line_geo = {"type": expected[0], "coords": expected[1]}
+        self.seed_geo = {"type": "point", "coords": [[1.3017, 103.8491]]}
+
+    def transport(self, reads, writes):
+        class FakeTransport:
+            def __init__(self):
+                self._reads = list(reads)
+                self._writes = list(writes)
+                self.write_calls = []
+
+            def read_model(self, target):
+                return self._reads.pop(0)
+
+            def write(self, wire, target_layer, expect_target, expect_protected):
+                self.write_calls.append({"expect_target": expect_target})
+                return self._writes.pop(0)
+
+        return FakeTransport()
+
+    def run_probe(self, reads, writes):
+        transport = self.transport(reads, writes)
+        args = SimpleNamespace(experiment="line-convert", map_id=MID, layer=LAYER, protect=[ICON_LAYER])
+        with mock.patch("erpmap.sync._append_wire_test_note") as note_mock, contextlib.redirect_stdout(io.StringIO()):
+            code = run_wire_test(args, transport)
+        return code, transport, note_mock
+
+    def ok(self):
+        return {
+            "httpStatus": 200,
+            "bytes": 87,
+            "body": ')]}\'\n\n[[["mp.m",0,null,[["mp.s",0]],null,[1797243432,289314000]],["e",2,null,null,87]]]',
+        }
+
+    def model(self, markers):
+        return make_model([target_layer(markers=markers), protected_layer()])
+
+    def marker(self, geo):
+        return [live_marker(self.CONVERT_ID, name="SYNC-WT-LINE-CONVERT", description="d", geo=geo)]
+
+    def test_convert_that_lands_the_line_passes(self):
+        reads = [
+            self.model([]),  # canary: empty
+            self.model(self.marker(self.seed_geo)),  # after add-point
+            self.model(self.marker(self.line_geo)),  # after convert: geometry is now the line
+            self.model(self.marker(self.line_geo)),  # before cleanup
+            self.model([]),  # final: cleaned
+        ]
+        writes = [self.ok(), self.ok(), self.ok()]  # add-point, convert, cleanup-delete
+        code, transport, note_mock = self.run_probe(reads, writes)
+        self.assertEqual(code, 0)
+        self.assertEqual(note_mock.call_args[0][1], "PASS")
+        self.assertEqual(len(transport.write_calls), 3)
+
+    def test_convert_acked_but_left_a_point_fails(self):
+        reads = [
+            self.model([]),  # canary: empty
+            self.model(self.marker(self.seed_geo)),  # after add-point
+            self.model(self.marker(self.seed_geo)),  # after convert: STILL a point (silent no-op)
+            self.model(self.marker(self.seed_geo)),  # before cleanup
+            self.model([]),  # final: cleaned
+        ]
+        writes = [self.ok(), self.ok(), self.ok()]  # every ack is ok, yet the verdict must fail
+        code, transport, note_mock = self.run_probe(reads, writes)
+        self.assertEqual(code, 1)
+        verdict = note_mock.call_args[0][1]
+        final_errors = note_mock.call_args[0][3]
+        self.assertEqual(verdict, "FAIL")
+        self.assertTrue(any("geometry after convert" in e for e in final_errors), final_errors)
+        self.assertEqual(len(transport.write_calls), 3)  # cleanup still ran (self-cleaning)
+
+    def test_convert_vanished_feature_fails(self):
+        reads = [
+            self.model([]),  # canary: empty
+            self.model(self.marker(self.seed_geo)),  # after add-point
+            self.model([]),  # after convert: feature vanished
+            self.model([]),  # before cleanup: nothing to delete
+            self.model([]),  # final: empty
+        ]
+        writes = [self.ok(), self.ok()]  # add-point, convert (cleanup skipped: nothing landed)
+        code, transport, note_mock = self.run_probe(reads, writes)
+        self.assertEqual(code, 1)
+        self.assertEqual(note_mock.call_args[0][1], "FAIL")
+        self.assertTrue(any("vanished" in e for e in note_mock.call_args[0][3]))
+        self.assertEqual(len(transport.write_calls), 2)  # no cleanup write (nothing present)
 
 
 class BatchingTests(unittest.TestCase):

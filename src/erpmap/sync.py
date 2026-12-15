@@ -29,12 +29,13 @@ The pipeline keeps a My Maps layer in sync with a desired-feature spec:
   (the direct addfeatures line wire — server-rejected with HTTP 400 on
   2026-12-14, recorded in the local research note), and ``wire-test`` runs
   the contained wire experiments (point-single / points-batch /
-  line-sidecar / line-convert) that probe what the server accepts, including
-  the client's own line pattern: add a point, then convert it via
-  updatefeatures. LineString features stay behind ``--allow-lines``;
-  ``--skip-lines`` drops them for a points-only apply — the programmatic
-  default until a line wire is verified. Lines reach the map via KML import
-  (the manual path) in the meantime.
+  line-sidecar / line-convert) that probe what the server accepts. All
+  three line wires were rejected with HTTP 400 — the direct add and its
+  FP-sidecar variant (2026-12-14), the seed-point → updatefeatures convert
+  (2026-12-15; the client's own route flow carries fields the hand-built
+  wire lacks). So ``--skip-lines`` (points-only apply) remains the
+  programmatic default, ``--allow-lines`` is plan inspection only, and
+  lines reach the map via KML import — the final posture, not a stopgap.
 
 Wire-format invariants (spike note sections 3.2/3.3, local research notes):
 the mutate envelope's ``request[2]`` is the map's own protocol version, read
@@ -267,8 +268,9 @@ def features_from_kml(
     later plan run matches them to the live layer instead of re-adding.
     With ``skip_lines`` the LineString placemarks are dropped (their names
     are returned for reporting) instead of gated behind --allow-lines:
-    the points-only spec is the programmatic default while the line wire is
-    server-rejected (HTTP 400 on addfeatures, 2026-12-14).
+    the points-only spec is the programmatic default — every programmatic
+    line wire was server-rejected with HTTP 400 (2026-12-14/15; lines are
+    KML-import-only).
     """
     if not kml_path.is_file():
         raise SyncError(f"KML not found: {kml_path}")
@@ -309,7 +311,8 @@ def features_from_kml(
         if line_records and not allow_lines:
             raise SyncError(
                 f"{len(line_records)} LineString placemark(s) need --allow-lines (see the wire-test "
-                "verdicts: addfeatures rejected a line geometry with HTTP 400 on 2026-12-14) "
+                "verdicts: addfeatures and the updatefeatures convert both rejected a line geometry "
+                "with HTTP 400 on 2026-12-14/15 — lines are KML-import-only) "
                 "or --skip-lines for a points-only spec: " + ", ".join(r[0] for r in line_records)
             )
 
@@ -639,10 +642,12 @@ def lv_deletefeatures(map_id: str, layer_id: str, ids: list[str]) -> list:
 def lv_convertfeatures(map_id: str, layer_id: str, features: list[Feature]) -> list:
     """lV item for the point->line convert step: updatefeatures (iV) envelope.
 
-    Same envelope as the proven field-write path (client.py / rate.js); the
-    GPs carry line geometry, the op the client itself uses for line geometry
-    (the route flow). Not yet live-verified for point->line — the wire-test
-    ``line-convert`` experiment probes it on the empty Test layer.
+    Same envelope as the proven field-write path (client.py / rate.js), the
+    GPs carrying line geometry. Wire-tested 2026-12-15 (``line-convert``):
+    the server rejected it with HTTP 400 — the client's own route flow
+    carries fields this hand-built wire lacks. Kept as the diagnostic record
+    of the probed wire; the apply pipeline does not use it (lines are
+    KML-import-only).
     """
     iv = [None, [encode_convert_feature(f) for f in features], None, layer_id]
     return [map_id, None, None, None, iv]
@@ -1486,7 +1491,12 @@ def wire_test_stages(experiment: str, map_id: str, protocol_version, layer_id: s
 
 
 def run_wire_test(args, transport: BrowserTransport) -> int:
-    """Run one contained wire experiment; record every stage in the note."""
+    """Run one contained wire experiment; record every stage in the note.
+
+    The verdict reflects the readback model, not just the acks: a stage that
+    writes geometry is asserted against it (an acked-but-unconverted line
+    must not PASS the line-convert probe).
+    """
     experiment = args.experiment
     if experiment not in WIRE_TEST_EXPERIMENTS:
         print(f"--experiment must be one of: {', '.join(WIRE_TEST_EXPERIMENTS)}", file=sys.stderr)
@@ -1507,12 +1517,14 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
     protect_counts = _protected_counts(model, args.protect)
     print(f"canary: PASS (proto={model.proto}, test layer empty, protected: {_counts_label(protect_counts)})")
 
+    features = _wire_test_features(experiment)
     stages = wire_test_stages(experiment, args.map_id, model.proto, args.layer)
-    created_ids = [f.id for f in _wire_test_features(experiment)]
+    created_ids = [f.id for f in features]
     action_stages = stages[:-1]  # the cleanup-delete template is rebuilt from what actually exists
     records = []
     expect_target = 0
     ok = True
+    problems = []
     for label, wire in action_stages:
         print(f"stage {label}: POST ({len(json.dumps(wire))} bytes)...")
         try:
@@ -1524,8 +1536,9 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
             break
         ack_ok, detail = parse_mutate_ack(result.get("body", ""))
         after = transport.read_model(args.layer)
+        markers_after = {m["id"]: m for m in (after.target(args.layer) or {}).get("markers", [])}
         observed = [
-            {"id": fid, "present": fid in {m["id"] for m in (after.target(args.layer) or {}).get("markers", [])}}
+            {"id": fid, "present": fid in markers_after, "geo": markers_after.get(fid, {}).get("geo")}
             for fid in created_ids
         ]
         records.append(
@@ -1548,6 +1561,19 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         if result.get("httpStatus") == 200 and ack_ok:
             if label.startswith("add"):
                 expect_target = (after.target(args.layer) or {}).get("marker_count", expect_target)
+            if experiment == "line-convert" and label == "convert":
+                # The ack alone cannot distinguish a real point->line convert
+                # from a silent no-op the server acked anyway: the experiment's
+                # whole question is whether updatefeatures applies the line
+                # geometry, so assert the marker actually became that line.
+                marker = markers_after.get(created_ids[0])
+                if marker is None:
+                    problems.append(f"convert stage: feature {created_ids[0]} vanished after the convert")
+                elif _live_geo(marker) != _feature_geo(features[0]):
+                    problems.append(
+                        f"convert stage: geometry after convert is {_live_geo(marker)}, "
+                        f"expected {_feature_geo(features[0])}"
+                    )
         else:
             ok = False
             break  # stop writing; the dynamic cleanup below removes anything that landed
@@ -1598,6 +1624,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         layer = final.layers.get(protect_id)
         if layer is None or layer.get("marker_count") != count:
             final_errors.append(f"protected layer {protect_id} drifted")
+    final_errors.extend(problems)
     verdict = "PASS" if (ok and not final_errors) else "FAIL"
     print(f"wire-test {experiment}: {verdict}" + (f" ({'; '.join(final_errors)})" if final_errors else ""))
     _append_wire_test_note(experiment, verdict, records, final_errors)
@@ -1685,7 +1712,8 @@ def build_parser() -> argparse.ArgumentParser:
     lines_group.add_argument(
         "--allow-lines",
         action="store_true",
-        help="include LineString features in the spec (apply refuses them until a line wire is verified)",
+        help="include LineString features in the spec for plan inspection (apply refuses them: every "
+        "programmatic line wire was server-rejected, HTTP 400 — lines are KML-import-only)",
     )
     lines_group.add_argument(
         "--skip-lines",
@@ -1765,16 +1793,16 @@ def main(argv=None) -> int:
         if line_features:
             if args.mode == "apply":
                 print(
-                    "apply refuses LineString features: the addfeatures line wire is server-rejected "
-                    "(HTTP 400, 2026-12-14) and the updatefeatures convert path awaits wire-test "
-                    "verification. Use --skip-lines for a points-only apply; verdicts: "
-                    "notes/research/linestring-test-2026-12-14.md.",
+                    "apply refuses LineString features: every programmatic line wire is server-rejected "
+                    "(HTTP 400 — direct add + FP sidecar 2026-12-14, updatefeatures convert 2026-12-15); "
+                    "lines reach the map via KML import. Use --skip-lines for a points-only apply; "
+                    "verdicts: notes/research/linestring-test-2026-12-14.md.",
                     file=sys.stderr,
                 )
                 return 1
             print(
-                "note: the spec contains LineString features; apply refuses them until a verified "
-                "line path exists (plan-only inspection)"
+                "note: the spec contains LineString features; apply refuses them (no programmatic line "
+                "wire survived wire-testing — lines are KML-import-only; plan-only inspection)"
             )
 
         if args.mode == "plan":
