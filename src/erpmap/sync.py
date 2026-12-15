@@ -310,24 +310,39 @@ def _collapse_bands(charged: list[dict]) -> list[str]:
     return lines
 
 
+# The rates table is a dated snapshot: LTA's 23-Nov-2026 revision is listed on
+# OneMotoring as valid "from 23 November 2026 to 31 December 2026" - it expires
+# at the ERP 2 (GNSS) boundary, when the gantries are decommissioned. The
+# effective_date canary in tests/test_sync.py fails loudly on a new revision so
+# this window is updated with it, never shipped stale.
+RATES_VALIDITY_WINDOW = "Effective 23 Nov - 31 Dec 2026"
+
+
 def base_rate_table(entry: dict) -> str:
     """Compact tap-card description: charged base-rate bands only.
 
     Off-peak $0.00 bands are noise on a tap card; show the charged windows,
     then one plain-language footer line. Consecutive bands at the same rate
-    collapse into a single range line. The charged footer spells out that
-    weekends and public holidays carry no ERP at all (the rates source
-    declares weekday-only charging — see the day_types_covered canary in
-    tests/test_sync.py); the free-all-day case needs no such caveat.
+    collapse into a single range line. The header states the unit and class
+    (a base rate per gantry passage, car class; other vehicle classes multiply
+    it - see the rates artefact's vehicle_factors), and the validity window
+    keeps the numbers from being read as permanent. The charged footer spells
+    out that weekends and public holidays carry no ERP at all (the rates
+    source declares weekday-only charging — see the day_types_covered canary
+    in tests/test_sync.py).
+
+    Gantries with no charged band carry no rate table at all: they read as a
+    status statement plus the validity window. Most of them are non-operational
+    ahead of the ERP 2 cutover, so "free all day" would imply a charge that
+    never returns.
     """
-    day = entry.get("day_type") or "all days"
     charged = [b for b in entry.get("schedule", []) if (b.get("base_rate") or 0) > 0]
-    lines = [f"{day} · 1PCU base"]
-    if charged:
-        lines.extend(_collapse_bands(charged))
-        lines.append("free otherwise · no ERP on Sat, Sun & public holidays")
-    else:
-        lines.append("free all day")
+    if not charged:
+        return f"No ERP charge at this gantry\n{RATES_VALIDITY_WINDOW}"
+    day = entry.get("day_type") or "all days"
+    lines = [f"{day.capitalize()} · base rate per gantry (car)", RATES_VALIDITY_WINDOW]
+    lines.extend(_collapse_bands(charged))
+    lines.append("free otherwise · no ERP on Sat, Sun & public holidays")
     return "\n".join(lines)
 
 

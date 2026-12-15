@@ -19237,7 +19237,7 @@
       "geometry_hash": "4a2758fb259f6407d92c2550fe83db484548a0e99c8518f73f878b83cc41c776",
       "mirror_geojson": "065bc842dafc8330305d6c2145388240d7454d9a352503405489c6995ba99192",
       "mirror_zip_sha256_pin": null,
-      "rates_json": "76d8667e1a1f74acd5b86e9d249514893861b9fc9654094ab9b19bf7b635c21b",
+      "rates_json": "0f4699bdab5ea87eb8627bb780078f3f9c434e9832cfc2c21c2c9708d725a391",
       "rates_pdf_sha256_pin": "a7b8bb19b5d272e0554a9eb88097742a66bd3390ba46421a1bff10ff65497312",
       "rates_zip_sha256_pin": "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d",
       "shapefile_files": {
@@ -20082,7 +20082,7 @@
           1.29809203634565
         ]
       ],
-      "location": "47,49",
+      "location": "YMCA Gantry and Fort Canning Tunnel",
       "match_source": "auto",
       "shp_record": 786,
       "stale": false,
@@ -20101,7 +20101,7 @@
           1.29864615951714
         ]
       ],
-      "location": "48",
+      "location": "Handy Road Gantry",
       "match_source": "auto",
       "shp_record": 769,
       "stale": false,
@@ -20120,7 +20120,7 @@
           1.29778079458915
         ]
       ],
-      "location": "47,49",
+      "location": "YMCA Gantry and Fort Canning Tunnel",
       "match_source": "auto",
       "shp_record": 746,
       "stale": false,
@@ -20275,7 +20275,7 @@
           1.28932829033988
         ]
       ],
-      "location": "60,63,66",
+      "location": "Eu Tong Sen St at Central, Northbound Fullerton Road, and Northbound Bayfront Ave Gantries",
       "match_source": "auto",
       "shp_record": 488,
       "stale": false,
@@ -20294,7 +20294,7 @@
           1.2891956564337
         ]
       ],
-      "location": "61,62,64,69",
+      "location": "New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries",
       "match_source": "auto",
       "shp_record": 162,
       "stale": false,
@@ -20313,7 +20313,7 @@
           1.28849330390596
         ]
       ],
-      "location": "61,62,64,69",
+      "location": "New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries",
       "match_source": "auto",
       "shp_record": 551,
       "stale": false,
@@ -20332,7 +20332,7 @@
           1.28592326858087
         ]
       ],
-      "location": "60,63,66",
+      "location": "Eu Tong Sen St at Central, Northbound Fullerton Road, and Northbound Bayfront Ave Gantries",
       "match_source": "auto",
       "shp_record": 171,
       "stale": false,
@@ -20351,7 +20351,7 @@
           1.28592220255019
         ]
       ],
-      "location": "61,62,64,69",
+      "location": "New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries",
       "match_source": "auto",
       "shp_record": 170,
       "stale": false,
@@ -20389,7 +20389,7 @@
           1.28543270739366
         ]
       ],
-      "location": "60,63,66",
+      "location": "Eu Tong Sen St at Central, Northbound Fullerton Road, and Northbound Bayfront Ave Gantries",
       "match_source": "mirror:tie",
       "shp_record": null,
       "stale": false,
@@ -20437,7 +20437,7 @@
           1.28542597448391
         ]
       ],
-      "location": "61,62,64,69",
+      "location": "New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries",
       "match_source": "mirror:tie",
       "shp_record": null,
       "stale": false,
