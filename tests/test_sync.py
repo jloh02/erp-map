@@ -33,6 +33,7 @@ from erpmap.sync import (
     NAME_KEY,
     PLACE_REF_KEY,
     RATE_KEY,
+    RATES_VALIDITY_WINDOW,
     WIRE_TEST_EXPERIMENTS,
     Batch,
     Feature,
@@ -178,8 +179,9 @@ class IconSpecAnchorTests(unittest.TestCase):
 
 class BaseRateTableTests(unittest.TestCase):
     """Compact tap-card descriptions: charged bands only, consecutive
-    same-rate bands collapsed, weekday-only footer (see RatesSourceCanaryTests
-    for the source guard behind the footer claim)."""
+    same-rate bands collapsed, unit-and-class header + validity window,
+    weekday-only footer (see RatesSourceCanaryTests for the source guard
+    behind the footer and window claims)."""
 
     def test_charged_bands_collapse_and_get_the_footer(self):
         entry = {
@@ -194,7 +196,8 @@ class BaseRateTableTests(unittest.TestCase):
         }
         self.assertEqual(
             base_rate_table(entry),
-            "weekdays · 1PCU base\n"
+            "Weekdays · base rate per gantry (car)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
             "07:30 - 08:30  $1.50\n"  # adjacent same-rate run collapsed
             "11:00 - 11:25  $0.50\n"  # the sanctioned example: 11:00-11:05 + 11:05-11:25
             "free otherwise · no ERP on Sat, Sun & public holidays",
@@ -211,7 +214,8 @@ class BaseRateTableTests(unittest.TestCase):
         }
         self.assertEqual(
             base_rate_table(entry),
-            "all days · 1PCU base\n"
+            "All days · base rate per gantry (car)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
             "08:00 - 09:00  $1.00\n"
             "09:00 - 10:00  $2.00\n"
             "11:00 - 12:00  $1.00\n"
@@ -222,22 +226,29 @@ class BaseRateTableTests(unittest.TestCase):
         entry = {"schedule": [{"slot": "08:00 - 09:00", "base_rate": 1.0}]}
         self.assertEqual(
             base_rate_table(entry),
-            "all days · 1PCU base\n08:00 - 09:00  $1.00\nfree otherwise · no ERP on Sat, Sun & public holidays",
+            "All days · base rate per gantry (car)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
+            "08:00 - 09:00  $1.00\n"
+            "free otherwise · no ERP on Sat, Sun & public holidays",
         )
 
-    def test_free_all_day_case(self):
+    def test_free_gantry_reads_as_status_statement_plus_window(self):
+        # No charged band = no rate table at all: a status statement, not a
+        # rate header over "free all day" (most free gantries are
+        # non-operational ahead of the ERP 2 cutover, not "free today").
         entry = {
             "day_type": "weekdays",
             "schedule": [{"start": "07:30", "end": "09:00", "slot": "07:30 - 09:00", "base_rate": 0.0}],
         }
-        self.assertEqual(base_rate_table(entry), "weekdays · 1PCU base\nfree all day")
+        self.assertEqual(base_rate_table(entry), "No ERP charge at this gantry\n" + RATES_VALIDITY_WINDOW)
 
 
 class RatesSourceCanaryTests(unittest.TestCase):
     """base_rate_table's charged footer says "no ERP on Sat, Sun & public
-    holidays" — only correct while the rates source declares weekday-only
-    charging. A future source adding weekend day types must fail here,
-    loudly, instead of shipping a stale single-day-type claim."""
+    holidays" and its validity window is hardcoded prose — both only correct
+    while the rates source declares weekday-only charging for the 23-Nov-2026
+    revision. A future source adding weekend day types or a new effective date
+    must fail here, loudly, instead of shipping stale claims."""
 
     RATES_PATH = REPO_ROOT / "data" / "erp" / "gantry-rates-2026-11-23.json"
 
@@ -249,6 +260,11 @@ class RatesSourceCanaryTests(unittest.TestCase):
         data = json.loads(self.RATES_PATH.read_text(encoding="utf-8"))
         day_types = {entry.get("day_type") for entry in data["gantries"].values()}
         self.assertEqual(day_types, {"weekdays"})
+
+    def test_validity_window_matches_the_committed_revision(self):
+        data = json.loads(self.RATES_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(data["effective_date"], "2026-11-23")
+        self.assertIn("23 Nov", RATES_VALIDITY_WINDOW)
 
 
 class ResolveIconTests(unittest.TestCase):
@@ -424,12 +440,13 @@ class JoinedSpecTests(unittest.TestCase):
         self.assertEqual(one.name, "1 · Victoria Street")
         self.assertEqual(
             one.description,
-            "weekdays · 1PCU base\n"
+            "Weekdays · base rate per gantry (car)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
             "08:00 - 08:05  $1.00\n"
             "08:05 - 09:00  $0.50\n"
             "free otherwise · no ERP on Sat, Sun & public holidays",
         )
-        self.assertEqual(three.description, "weekdays · 1PCU base\nfree all day")
+        self.assertEqual(three.description, "No ERP charge at this gantry\n" + RATES_VALIDITY_WINDOW)
         self.assertEqual([g["gantry_id"] for g in gaps], [2])  # gaps reported, never placed
         # The approved plate look is the default for EVERY feature: the E|R|P
         # sign plate at 0.15 with the display-space-center anchor.
