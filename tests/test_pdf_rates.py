@@ -1,4 +1,5 @@
-"""Parser hardening for the rates PDF: the day-type resumption gate + day_rules.
+"""Parser hardening for the rates PDF: the day-type resumption gate, the
+day_rules metadata block, and header-band location reconstruction.
 
 The gate fixtures are hand-built one-page PDFs: ``pdf_rates.PDFText`` regex-scans
 the raw bytes (no xref parsing, zlib content streams only), so a minimal file
@@ -32,6 +33,7 @@ RATES_JSON = REPO / "data" / "erp" / "gantry-rates-2026-11-23.json"
 
 SLOTS = ["07:00 - 07:05", "07:05 - 07:25", "07:25 - 07:30"]
 Y_HEADER = 740  # day-type header band (above the gantry-number row)
+Y_LOCATION = 720  # wrapped location-text band (between header and number row)
 Y_GROW = 700  # gantry-number row
 Y_SLOT0 = 660  # first time row; rows step downwards by 20
 
@@ -45,13 +47,16 @@ WEEKDAY_COLUMNS = [
 ]
 
 
-def _table_items(day_headers, columns):
+def _table_items(day_headers, columns, locations=()):
     """Positioned text items for a miniature rates table.
 
     day_headers: [(x, text), ...] in the header band above the number row.
+    locations: [(x, text), ...] wrapped location text between header and number
+    row (what _reconstruct_locations assigns to the nearest column centre).
     columns: [{"x", "header", "rates": {slot_index: "$rate"}}, ...] left to right.
     """
     items = [(x, Y_HEADER, text) for x, text in day_headers]
+    items.extend((x, Y_LOCATION, text) for x, text in locations)
     for col in columns:
         items.append((col["x"], Y_GROW, col["header"]))
         for idx, slot in enumerate(SLOTS):
@@ -178,6 +183,39 @@ def _saturday_fixture_columns():
     ]
 
 
+class LocationReconstructionTests(unittest.TestCase):
+    """Numeric columns take their location from the header band, not the header.
+
+    The CBD table's explicit-number columns ("47,49", "48", "60,63,66", ...)
+    used to ship the raw column header as the gantry location; the wrapped
+    location text above the columns is the source's own naming for them.
+    """
+
+    def test_numeric_columns_get_their_header_band_names(self):
+        items = _table_items(
+            [(200, "Weekdays")],
+            [dict(c) for c in WEEKDAY_COLUMNS],
+            locations=[(120, "Test Road North"), (220, "Handy Road Gantry")],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = _write_fixture_pdf(tmp, items)
+            rates = build_rates(Path(pdf).read_bytes())
+        # gantries 1 and 2 share the "1,2" column; gantry 3 has its own
+        self.assertEqual(rates["gantries"][1]["location"], "Test Road North")
+        self.assertEqual(rates["gantries"][2]["location"], "Test Road North")
+        self.assertEqual(rates["gantries"][3]["location"], "Handy Road Gantry")
+        # no numeric placeholder survives
+        for entry in rates["gantries"].values():
+            self.assertNotRegex(entry["location"], r"^\d")
+
+    def test_without_a_location_band_the_header_is_the_fallback(self):
+        items = _table_items([(200, "Weekdays")], [dict(c) for c in WEEKDAY_COLUMNS])
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = _write_fixture_pdf(tmp, items)
+            rates = build_rates(Path(pdf).read_bytes())
+        self.assertEqual(rates["gantries"][3]["location"], "3")
+
+
 class DayRulesEmissionTests(unittest.TestCase):
     """The parser emits the day_rules block with policy values + citations."""
 
@@ -218,16 +256,16 @@ class DayRulesEmissionTests(unittest.TestCase):
 class CommittedRatesArtefactCanaryTests(unittest.TestCase):
     """Policy-drift canaries over the committed artefact (design note §7.1).
 
-    When a future rates revision breaks the weekday-only assumption, these fail
-    loudly and force the per-day-type decision instead of shipping stale claims.
+    When a future rates revision breaks the weekday-only assumption or the
+    day_rules shape, these fail loudly and force the per-day-type decision
+    instead of shipping stale claims. (The day_types_covered guard itself
+    lives in tests/test_sync.py::RatesSourceCanaryTests, next to the tap-card
+    footer that depends on it.)
     """
 
     @classmethod
     def setUpClass(cls):
         cls.rates = json.loads(RATES_JSON.read_text(encoding="utf-8"))
-
-    def test_day_types_covered_is_weekdays_only(self):
-        self.assertEqual(self.rates["day_types_covered"], ["weekdays"])
 
     def test_public_holidays_are_free(self):
         self.assertEqual(self.rates["public_holidays"], "FREE")

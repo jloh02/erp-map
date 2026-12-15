@@ -688,10 +688,17 @@ def build_rates(pdf_bytes):
         for gno, loc in table.items():
             refer_locations[gno] = loc
 
+    # Location header bands for BOTH tables: columns with explicit gantry numbers
+    # ("47,49", "48", "60,63,66", ...) take their location from the wrapped header
+    # text above them; without this the CBD table's numeric columns shipped their
+    # raw column header as the location ("47,49"). "Refer to N" columns resolve
+    # through the page-4 refer tables instead (refer_locations, above).
+    cbd_centers = {c["center_x"]: c["header"] for c in (cbd_cols or [])}
+    cbd_loc = _reconstruct_locations(page_pts, [0, 1], list(cbd_centers))
     exp_centers = {c["center_x"]: c["header"] for c in (exp_cols or [])}
     exp_loc = _reconstruct_locations(page_pts, [2, 3], list(exp_centers))
 
-    def expand(cols, table_name):
+    def expand(cols, table_name, loc_map):
         out = {}
         seen = set()
         for c in cols:  # cols sorted by center_x: weekday block is always leftmost
@@ -700,7 +707,7 @@ def build_rates(pdf_bytes):
                 description = c["header"]
             elif c["gantry_numbers"] is not None:
                 gnos = c["gantry_numbers"]
-                description = exp_loc.get(c["center_x"], c["header"])
+                description = loc_map.get(c["center_x"], c["header"])
             else:
                 continue
             for gno in gnos:
@@ -716,8 +723,8 @@ def build_rates(pdf_bytes):
                 }
         return out
 
-    cbd_gantries = expand(cbd_cols or [], "CBD")
-    exp_gantries = expand(exp_cols or [], "Expressways")
+    cbd_gantries = expand(cbd_cols or [], "CBD", cbd_loc)
+    exp_gantries = expand(exp_cols or [], "Expressways", exp_loc)
 
     return {
         "dataset": DATASET_NAME,
@@ -730,7 +737,9 @@ def build_rates(pdf_bytes):
         "day_rules": _build_day_rules(_saturdays_block_present(page_pts)),
         "public_holidays": "FREE",
         "saturdays": "empty in base table (weekday-only charging this revision)",
-        "base_unit": "SGD per PCU-hour; apply vehicle factor below to get the class rate",
+        "base_unit": (
+            "SGD per gantry passage per PCU (1 PCU = car/taxi/LGV); multiply by vehicle factor for other classes"
+        ),
         "time_window_convention": "slot start inclusive, end exclusive (per PDF note)",
         "vehicle_factors": factors,
         "attribution": ATRIBUTION,
