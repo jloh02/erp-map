@@ -47,7 +47,7 @@ from collections import defaultdict
 # --------------------------------------------------------------------------- #
 # Pins / provenance
 # --------------------------------------------------------------------------- #
-RATES_JSON_SHA256 = "76d8667e1a1f74acd5b86e9d249514893861b9fc9654094ab9b19bf7b635c21b"
+RATES_JSON_SHA256 = "d9fc2f4868b6eed46cd66f2db0c47b174ccaae34a46f33a83cd0eb1f2032d87f"
 RATES_ZIP_SHA256 = "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"
 RATES_PDF_SHA256 = "a7b8bb19b5d272e0554a9eb88097742a66bd3390ba46421a1bff10ff65497312"
 RATES_ZIP_URL = (

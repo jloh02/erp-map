@@ -2,6 +2,27 @@
   "attribution": "Rates reproduced from the LTA DataMall static 'ERP Rates' dataset (1PCU base-rate table, with effect from 23 Nov 2026). Public data, free for third-party use under LTA's DataMall Terms of Use; re-use attributed to LTA. Rates are not live - they change only when LTA publishes (quarterly review plus ad-hoc revisions). Sundays and public holidays are FREE. ERP gantries are decommissioned from 1 Jan 2027 (ERP 2 / GNSS), so this by-gantry view is time-stamped.",
   "base_unit": "SGD per PCU-hour; apply vehicle factor below to get the class rate",
   "dataset": "LTA ERP Rates (1PCU base-rate table)",
+  "day_rules": {
+    "holiday_eve": {
+      "detail": "ERP stops operating at 1 pm on the eve of New Year's Day, Chinese New Year, Hari Raya Puasa, Deepavali and Christmas Day. This is an operating rule, not a truncation of the published schedules.",
+      "rule": "early close at 13:00",
+      "source": "LTA OneMotoring, Electronic Road Pricing page, section 'ERP operating hours on Saturdays, Sundays, public holidays and eve of major public holidays' (checked 2026-12-15)"
+    },
+    "public_holidays": {
+      "rule": "free",
+      "source": "LTA DataMall 'ERP Rates' dataset description: 'FREE on Sundays and public holidays' (checked 2026-12-15); LTA OneMotoring, Electronic Road Pricing page, section 'ERP operating hours on Saturdays, Sundays, public holidays and eve of major public holidays' (checked 2026-12-15): no ERP charges on public holidays"
+    },
+    "saturdays": {
+      "as_of": "2026-11-23",
+      "detail": "No Saturday charging this revision: the CBD rates table carries an empty Saturdays column block. Orchard Cordon Saturday operations are suspended; LTA will assess whether to resume ERP operations for the Orchard Cordon on Saturdays in the next quarter.",
+      "rule": "no charging",
+      "source": "LTA news release 'Revised ERP Rates from 23 November 2026' (16 Nov 2026), section 'Managing Congestion in Orchard on Saturdays'; LTA OneMotoring, Electronic Road Pricing page, section 'ERP operating hours on Saturdays, Sundays, public holidays and eve of major public holidays' (checked 2026-12-15)"
+    },
+    "sundays": {
+      "rule": "free",
+      "source": "LTA DataMall 'ERP Rates' dataset description: 'FREE on Sundays and public holidays' (checked 2026-12-15); LTA OneMotoring, Electronic Road Pricing page, section 'ERP operating hours on Saturdays, Sundays, public holidays and eve of major public holidays' (checked 2026-12-15): no ERP charges on Sundays"
+    }
+  },
   "day_types_covered": [
     "weekdays"
   ],
