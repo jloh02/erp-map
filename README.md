@@ -77,15 +77,15 @@ Fetched artefacts and validation reports are cached under `cache/` (regenerable,
 
 ```sh
 # Plan (default mode): read the live model, print the diff, write nothing.
-erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-kml FILE --skip-lines
+erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-kml FILE
 erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-joined
 
 # Apply: canary gate, then the diff in batches of at most 25 features,
 # each batch followed by a model re-read asserted against the plan.
-erpmap-sync apply --map-id MAP_ID --layer LAYER_ID --from-kml FILE --protect ICON_LAYER_ID --skip-lines
+erpmap-sync apply --map-id MAP_ID --layer LAYER_ID --from-kml FILE --protect ICON_LAYER_ID
 ```
 
-- **Spec sources.** `--from-joined` builds one point per placed rates-spine gantry at its line midpoint (the production refresh; same naming, descriptions and icon selection as the preview map). `--from-kml` builds features from a KML's placemarks (points and LineStrings). Point features get their per-feature custom-icon style entries (base64 PNG without a `data:` prefix, anchor, scale) written through the same pipeline. LineStrings are KML-import-only (the manual path): all three programmatic wire shapes were server-rejected with HTTP 400 — the direct line-add through addfeatures and its FP-sidecar variant (2026-12-14), and the seed-point → updatefeatures convert pattern (2026-12-15; the editor client's own route flow carries fields the hand-built wire lacks). `--skip-lines` (points-only apply) remains the programmatic default; `--allow-lines` includes LineStrings for plan inspection only (apply refuses them). `erpmap-sync linestring-test` records the direct line-add verdict, and `erpmap-sync wire-test --experiment point-single|points-batch|line-sidecar|line-convert` runs the contained probes on an empty test layer with cleanup and verdict notes.
+- **Spec sources (points-only).** `--from-joined` builds one point per placed rates-spine gantry at its line midpoint (the production refresh): every feature carries the approved E|R|P sign-plate icon (`assets/erp-icons/erp-sign-plate.png`) at scale 0.15 with a display-space-center anchor and a compact base-rate description (charged windows only, consecutive same-rate bands collapsed into one range, weekday-only "no ERP on Sat, Sun & public holidays" footer); `--icon-file`/`--icon-scale` override the plate look. `--from-kml` builds features from a KML's point placemarks (design test); LineString placemarks are skipped with a counted note — lines are not a product requirement, and the KML importer remains the manual path for any line geometry. Point features get their per-feature custom-icon style entries (base64 PNG without a `data:` prefix, anchor, scale) written through the same pipeline. `erpmap-sync wire-test --experiment point-single|points-batch` runs the contained probes on an empty test layer with cleanup and verdict notes.
 - **Canary gate (always before any write).** A fresh xsrf token per write batch, the mutate protocol version derived per map from the model (never hardcoded), target-layer shape checks (marker slot 17, style slot 6), and containment: writes go only to `--layer`, every other layer is untouched, and `--protect` names layers that must exist and keep their marker counts. Any drift aborts loudly before the POST.
 - **Readback.** Every batch is followed by a full model re-read asserted against the plan (ids, names, descriptions, rates, geometry, icon hashes/anchor/scale, protected-layer counts, exact marker set), plus one KML export diff at the end (freshly written features may lag the export — recorded, not failed).
 - **Automation posture.** The scheduled, unattended job is `plan` only (read-only canary). `apply` is human-gated: run it yourself after reviewing the plan. The tools use the My Maps editor's internal mutate format and may need updates if it changes; keep write volume at human-edit scale.
@@ -111,7 +111,7 @@ src/erpmap/            Python package (installed by pip install -e .)
   cli.py               erpmap CLI: subcommands, flags, JSON output
   client.py            My Maps editor client: session, parsing, writes
   browser.py           Apple Events transport (python3 -m erpmap.browser)
-  sync.py              erpmap-sync: plan/apply sync pipeline for a My Maps layer
+  sync.py              erpmap-sync: points-only plan/apply sync pipeline for a My Maps layer
   web/rate.js          browser snippet for the My Maps editor
   icons.py             generate-erp-icons: directional badge set
   paths.py             repo-root resolution for repo-local data paths
