@@ -596,7 +596,7 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Point>
     </Placemark>
     <Placemark>
-      <name>47 · 47,49</name>
+      <name>47 · YMCA Gantry and Fort Canning Tunnel</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
 position: verified (auto, 0.000 m)
 Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
@@ -612,7 +612,7 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Point>
     </Placemark>
     <Placemark>
-      <name>48 · 48</name>
+      <name>48 · Handy Road Gantry</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
 position: verified (auto, 0.000 m)
 Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
@@ -628,7 +628,7 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Point>
     </Placemark>
     <Placemark>
-      <name>49 · 47,49</name>
+      <name>49 · YMCA Gantry and Fort Canning Tunnel</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.50 11:00-11:05; S$1.00 11:05-18:55; S$0.50 18:55-19:00
 position: verified (auto, 0.000 m)
 Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
@@ -692,7 +692,7 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Point>
     </Placemark>
     <Placemark>
-      <name>60 · 60,63,66</name>
+      <name>60 · Eu Tong Sen St at Central, Northbound Fullerton Road, and Northbound Bayfront Ave Gantries</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
 position: verified (auto, 0.000 m)
 Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
@@ -708,7 +708,7 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Point>
     </Placemark>
     <Placemark>
-      <name>61 · 61,62,64,69</name>
+      <name>61 · New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
 position: verified (auto, 0.000 m)
 Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
@@ -724,7 +724,7 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Point>
     </Placemark>
     <Placemark>
-      <name>62 · 61,62,64,69</name>
+      <name>62 · New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
 position: verified (auto, 0.000 m)
 Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
@@ -740,7 +740,7 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Point>
     </Placemark>
     <Placemark>
-      <name>63 · 60,63,66</name>
+      <name>63 · Eu Tong Sen St at Central, Northbound Fullerton Road, and Northbound Bayfront Ave Gantries</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
 position: verified (auto, 0.000 m)
 Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>
@@ -756,7 +756,7 @@ Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendi
       </Point>
     </Placemark>
     <Placemark>
-      <name>64 · 61,62,64,69</name>
+      <name>64 · New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries</name>
       <description>weekdays 1PCU rates (effective 2026-11-23): S$0.00 11:00-19:00
 position: verified (auto, 0.000 m)
 Icon bearing is an UNVERIFIED preview default: travel direction assumed perpendicular to the transverse gantry line (line bearing + 90 degrees, mod 360); which side of the line is the travel direction needs per-gantry curation.</description>

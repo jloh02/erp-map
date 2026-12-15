@@ -1,6 +1,6 @@
 {
   "attribution": "Rates reproduced from the LTA DataMall static 'ERP Rates' dataset (1PCU base-rate table, with effect from 23 Nov 2026). Public data, free for third-party use under LTA's DataMall Terms of Use; re-use attributed to LTA. Rates are not live - they change only when LTA publishes (quarterly review plus ad-hoc revisions). Sundays and public holidays are FREE. ERP gantries are decommissioned from 1 Jan 2027 (ERP 2 / GNSS), so this by-gantry view is time-stamped.",
-  "base_unit": "SGD per PCU-hour; apply vehicle factor below to get the class rate",
+  "base_unit": "SGD per gantry passage per PCU (1 PCU = car/taxi/LGV); multiply by vehicle factor for other classes",
   "dataset": "LTA ERP Rates (1PCU base-rate table)",
   "day_rules": {
     "holiday_eve": {
@@ -11775,7 +11775,7 @@
     },
     "47": {
       "day_type": "weekdays",
-      "location": "47,49",
+      "location": "YMCA Gantry and Fort Canning Tunnel",
       "schedule": [
         {
           "base_rate": 0.5,
@@ -12070,7 +12070,7 @@
     },
     "48": {
       "day_type": "weekdays",
-      "location": "48",
+      "location": "Handy Road Gantry",
       "schedule": [
         {
           "base_rate": 0.0,
@@ -12365,7 +12365,7 @@
     },
     "49": {
       "day_type": "weekdays",
-      "location": "47,49",
+      "location": "YMCA Gantry and Fort Canning Tunnel",
       "schedule": [
         {
           "base_rate": 0.5,
@@ -14710,7 +14710,7 @@
     },
     "60": {
       "day_type": "weekdays",
-      "location": "60,63,66",
+      "location": "Eu Tong Sen St at Central, Northbound Fullerton Road, and Northbound Bayfront Ave Gantries",
       "schedule": [
         {
           "base_rate": 0.0,
@@ -15005,7 +15005,7 @@
     },
     "61": {
       "day_type": "weekdays",
-      "location": "61,62,64,69",
+      "location": "New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries",
       "schedule": [
         {
           "base_rate": 0.0,
@@ -15300,7 +15300,7 @@
     },
     "62": {
       "day_type": "weekdays",
-      "location": "61,62,64,69",
+      "location": "New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries",
       "schedule": [
         {
           "base_rate": 0.0,
@@ -15595,7 +15595,7 @@
     },
     "63": {
       "day_type": "weekdays",
-      "location": "60,63,66",
+      "location": "Eu Tong Sen St at Central, Northbound Fullerton Road, and Northbound Bayfront Ave Gantries",
       "schedule": [
         {
           "base_rate": 0.0,
@@ -15890,7 +15890,7 @@
     },
     "64": {
       "day_type": "weekdays",
-      "location": "61,62,64,69",
+      "location": "New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries",
       "schedule": [
         {
           "base_rate": 0.0,
@@ -16390,7 +16390,7 @@
     },
     "66": {
       "day_type": "weekdays",
-      "location": "60,63,66",
+      "location": "Eu Tong Sen St at Central, Northbound Fullerton Road, and Northbound Bayfront Ave Gantries",
       "schedule": [
         {
           "base_rate": 0.0,
@@ -17095,7 +17095,7 @@
     },
     "69": {
       "day_type": "weekdays",
-      "location": "61,62,64,69",
+      "location": "New Bridge Road, South Bridge Road, Southbound Fullerton Road, and Southbound Bayfront Ave Gantries",
       "schedule": [
         {
           "base_rate": 0.0,
