@@ -16,6 +16,14 @@ Sources (all public LTA / DataMall):
 
 Licensing: use of LTA's datasets on DataMall constitutes acceptance of LTA's Terms
 of Use. The static tables are free for public / third-party use under those terms.
+
+Day-type hardening: the published artefact carries a ``day_rules`` block (Sundays
+and public holidays free, the Saturday suspension with its LTA citation, the
+holiday-eve 13:00 early close) so renderers can state weekend policy without
+inventing zero-rate slots. A populated non-weekday column block - e.g. resumed
+Orchard Saturday charging - hard-fails the parse with
+``UnexpectedDayTypeBlockError`` instead of being silently dropped; see
+``_gate_day_type_blocks``.
 """
 
 from __future__ import annotations
@@ -229,6 +237,9 @@ _NUMSET_RE = re.compile(r"^\d{1,2}([,\uff0c\s]*\d{1,2})*$")
 _TIME_RE = re.compile(r"^\d{2}:\d{2} - \d{2}:\d{2}$")
 _RATE_RE = re.compile(r"^\s*\$\s*([\d.]+)")
 _REFER_RE = re.compile(r"^Refer\s+to\s+(\d+)$", re.I)
+# Day-type column-block headers printed above the gantry-number row ("Weekdays",
+# "Saturdays", ...). Full-token match only, so note lines never qualify.
+_DAY_HEADER_RE = re.compile(r"^(weekdays?|saturdays?|sundays?|public\s+holidays?)$", re.I)
 
 # Words to drop from wrapped location-text reconstruction.
 _STOP = {
@@ -265,6 +276,16 @@ def _cluster_rows(points, threshold=6.0):
     return rows
 
 
+def _gantry_row(rows):
+    """The gantry-number row: the row with the most number-set / "Refer to N" tokens."""
+    grow, best = None, 0
+    for r in rows:
+        cnt = sum(1 for _, t in r[1] if _NUMSET_RE.match(t) or _REFER_RE.match(t))
+        if cnt > best:
+            best, grow = cnt, r
+    return grow
+
+
 def _slot_key_min(t):
     hh, mm = t.split(":")
     return int(hh) * 60 + int(mm)
@@ -286,11 +307,7 @@ def _slots_from_table(page_pts, table_pages):
         return None
 
     # gantry-number row: row with the most number-set / "Refer to N" header tokens.
-    grow, best = None, 0
-    for r in rows:
-        cnt = sum(1 for _, t in r[1] if _NUMSET_RE.match(t) or _REFER_RE.match(t))
-        if cnt > best:
-            best, grow = cnt, r
+    grow = _gantry_row(rows)
     if not grow:
         return None
 
@@ -338,6 +355,9 @@ def _slots_from_table(page_pts, table_pages):
                 "ref_table": ref,
                 "gantry_numbers": [int(g) for g in number_match.group(0).split(",")] if number_match else None,
                 "schedule": schedule,
+                # printed "$" cells mapped to this column (0.0-filled slots above are
+                # indistinguishable from absent ones; the gate needs the real count)
+                "rate_cells": sum(1 for slot_cells in slot_rates.values() if cx in slot_cells),
             }
         )
     return cols
@@ -358,6 +378,7 @@ def _join_pages(table_pages, page_pts):
                 if base is None:
                     merged[c["center_x"]] = c
                     continue
+                base["rate_cells"] = base.get("rate_cells", 0) + c.get("rate_cells", 0)
                 existing = {s["start"]: s for s in base["schedule"]}
                 for s in c["schedule"]:
                     if s["start"] not in existing:
@@ -471,6 +492,173 @@ def _reconstruct_locations(page_pts, table_pages, centers):
 
 
 # --------------------------------------------------------------------------- #
+# Day-type column blocks: detection, resumption gate, day rules
+# --------------------------------------------------------------------------- #
+class UnexpectedDayTypeBlockError(RuntimeError):
+    """A rates PDF tabulates a day type this parser does not support.
+
+    The parser emits exactly one schedule per gantry, typed "weekdays". A
+    column block under another day-type header (Saturdays today; whatever LTA
+    adds tomorrow) that carries rate cells means the source has started
+    tabulating that day type. Shipping it would silently drop those rates, so
+    the parse hard-fails instead; see ``_gate_day_type_blocks``.
+    """
+
+
+def _detect_day_type_headers(page_pts, table_pages):
+    """Day-type header tokens above the gantry-number row, as [(x, day_type), ...].
+
+    The rates PDF prints headers ("Weekdays", "Saturdays", ...) centred over
+    each day-type column block. Rows are read top-down with y increasing
+    upwards, so the header band sits strictly above the gantry-number row;
+    anything at or below it (notes, footers) never qualifies.
+    """
+    pts = []
+    for p in table_pages:
+        pts.extend(page_pts.get(p, []))
+    rows = _cluster_rows(pts)
+    grow = _gantry_row(rows)
+    grow_y = grow[0] if grow else None
+    headers = []
+    for y, cells in rows:
+        if grow_y is not None and y <= grow_y:
+            continue
+        for x, t in cells:
+            m = _DAY_HEADER_RE.match(t)
+            if m:
+                day = m.group(1).lower()
+                if day in ("weekday", "weekdays"):
+                    day = "weekdays"
+                headers.append((x, day))
+    return sorted(headers)
+
+
+def _gate_day_type_blocks(table_name, cols, page_pts, table_pages):
+    """Hard-fail when a column block other than Weekdays carries rate cells.
+
+    Detection mirrors how the parser reads bands: the gantry-number row fixes
+    the column centres, the day-type headers above it name each block (each
+    column belongs to the nearest header by x), and the printed "$" cells per
+    column (``rate_cells``) say whether the block is populated. An empty block
+    - the current Saturdays scaffolding - passes; a populated one means LTA has
+    resumed or added a day type, and this parser must learn per-day-type
+    emission before such a revision can ship.
+
+    Backstop: a column repeating an earlier column's gantry set with printed
+    cells fails even when the header band is missing or mislabelled. A repeated
+    block is the PDF's only channel for a second day type, so there is no
+    benign reading of it.
+    """
+    headers = _detect_day_type_headers(page_pts, table_pages)
+    violations = []
+    seen = set()
+    for c in cols:
+        day = "weekdays"
+        if headers:
+            _, day = min(headers, key=lambda h: abs(h[0] - c["center_x"]))
+        key = ("refer", c["ref_table"]) if c["ref_table"] is not None else ("nos", tuple(c["gantry_numbers"] or ()))
+        duplicate = key in seen
+        seen.add(key)
+        if c["rate_cells"] <= 0:
+            continue  # structural scaffolding (today's empty Saturdays block) is fine
+        if day != "weekdays":
+            violations.append(
+                f"column '{c['header']}' (x={c['center_x']}) under the '{day.capitalize()}' header "
+                f"carries {c['rate_cells']} rate cell(s)"
+            )
+        elif duplicate:
+            violations.append(
+                f"column '{c['header']}' (x={c['center_x']}) repeats an earlier column's gantry "
+                f"set with {c['rate_cells']} rate cell(s) and no day-type header to explain it"
+            )
+    if not violations:
+        return
+    raise UnexpectedDayTypeBlockError(
+        f"{table_name} rate table has a non-weekday column block carrying rates: "
+        + "; ".join(violations)
+        + ". This parser emits one 'weekdays' schedule per gantry and would silently drop "
+        "those rates. Before this revision can ship, teach build_rates() to emit one "
+        "schedule per day type (per-gantry day_type records or per-slot day_type), update "
+        "day_types_covered and day_rules to match the source, and re-pin the regenerated "
+        "artefact."
+    )
+
+
+def _saturdays_block_present(page_pts):
+    """True when the PDF prints a Saturdays column header.
+
+    The gate has already ensured any block it heads carries no rates, so this
+    only distinguishes "structurally present but empty" from "not tabulated".
+    """
+    for pages in ([0, 1], [2, 3]):
+        if any(day == "saturdays" for _, day in _detect_day_type_headers(page_pts, pages)):
+            return True
+    return False
+
+
+def _build_day_rules(saturdays_block_present):
+    """The day rules the rates table itself never tabulates.
+
+    Sundays / public holidays / the holiday-eve early close are operational
+    policy: the PDF has no channel to carry them, so they are emitted as cited
+    rules for renderers to print - never as synthesised zero-rate slots. The
+    Saturdays rule combines the cited policy (Orchard suspension, LTA assessing
+    resumption) with what this revision's PDF actually shows (an empty
+    Saturdays column block vs no block at all).
+    """
+    datamall_desc = (
+        "LTA DataMall 'ERP Rates' dataset description: 'FREE on Sundays and public holidays' (checked 2026-12-15)"
+    )
+    onemotoring = (
+        "LTA OneMotoring, Electronic Road Pricing page, section 'ERP operating hours on "
+        "Saturdays, Sundays, public holidays and eve of major public holidays' "
+        "(checked 2026-12-15)"
+    )
+    lta_release = (
+        "LTA news release 'Revised ERP Rates from 23 November 2026' (16 Nov 2026), "
+        "section 'Managing Congestion in Orchard on Saturdays'"
+    )
+    if saturdays_block_present:
+        saturdays_detail = (
+            "No Saturday charging this revision: the CBD rates table carries an empty "
+            "Saturdays column block. Orchard Cordon Saturday operations are suspended; "
+            "LTA will assess whether to resume ERP operations for the Orchard Cordon on "
+            "Saturdays in the next quarter."
+        )
+    else:
+        saturdays_detail = (
+            "No Saturday charging this revision: the rates table carries no Saturdays "
+            "column block. Orchard Cordon Saturday operations are suspended; LTA will "
+            "assess whether to resume ERP operations for the Orchard Cordon on Saturdays."
+        )
+    return {
+        "sundays": {
+            "rule": "free",
+            "source": f"{datamall_desc}; {onemotoring}: no ERP charges on Sundays",
+        },
+        "public_holidays": {
+            "rule": "free",
+            "source": f"{datamall_desc}; {onemotoring}: no ERP charges on public holidays",
+        },
+        "saturdays": {
+            "rule": "no charging",
+            "as_of": EFFECTIVE_DATE,
+            "detail": saturdays_detail,
+            "source": f"{lta_release}; {onemotoring}",
+        },
+        "holiday_eve": {
+            "rule": "early close at 13:00",
+            "detail": (
+                "ERP stops operating at 1 pm on the eve of New Year's Day, Chinese New "
+                "Year, Hari Raya Puasa, Deepavali and Christmas Day. This is an operating "
+                "rule, not a truncation of the published schedules."
+            ),
+            "source": onemotoring,
+        },
+    }
+
+
+# --------------------------------------------------------------------------- #
 # Top-level build
 # --------------------------------------------------------------------------- #
 def build_rates(pdf_bytes):
@@ -487,6 +675,13 @@ def build_rates(pdf_bytes):
     exp_cols = _join_pages([2, 3], page_pts)
     if cbd_cols is None and exp_cols is None:
         raise RuntimeError("no rate tables reconstructed from PDF")
+
+    # Resumption gate: a populated non-weekday column block (e.g. resumed
+    # Orchard Saturday charging) must fail loudly here, never be dropped by
+    # expand() below. Empty blocks (today's Saturdays scaffolding) pass.
+    for table_name, cols, pages in (("CBD", cbd_cols, [0, 1]), ("Expressways", exp_cols, [2, 3])):
+        if cols:
+            _gate_day_type_blocks(table_name, cols, page_pts, pages)
 
     refer_locations = {}
     for _, table in refer.items():
@@ -510,11 +705,12 @@ def build_rates(pdf_bytes):
                 continue
             for gno in gnos:
                 if gno in seen:
-                    continue  # leftmost (weekday) column wins over empty Saturday block
+                    continue  # leftmost column wins; the gate above has already failed
+                    # on any repeat block carrying rates (empty blocks are scaffolding)
                 seen.add(gno)
                 out[gno] = {
                     "table": table_name,
-                    "day_type": "weekdays",
+                    "day_type": "weekdays",  # the gate guarantees only weekday blocks reach here
                     "location": refer_locations.get(gno, description),
                     "schedule": [dict(s) for s in c["schedule"]],
                 }
@@ -529,7 +725,9 @@ def build_rates(pdf_bytes):
         "pdf_sha256": PDF_SHA256,
         "source_url": ZIP_URL,
         "effective_date": EFFECTIVE_DATE,
+        # the gate above guarantees only weekday blocks survive to here
         "day_types_covered": ["weekdays"],
+        "day_rules": _build_day_rules(_saturdays_block_present(page_pts)),
         "public_holidays": "FREE",
         "saturdays": "empty in base table (weekday-only charging this revision)",
         "base_unit": "SGD per PCU-hour; apply vehicle factor below to get the class rate",
@@ -585,7 +783,10 @@ def main(argv=None):
     else:
         pdf_bytes = fetch_pdf(args.cache_dir)
 
-    rates = build_rates(pdf_bytes)
+    try:
+        rates = build_rates(pdf_bytes)
+    except UnexpectedDayTypeBlockError as exc:
+        raise SystemExit(f"fatal: {exc}") from exc
 
     if args.csv:
         import csv
