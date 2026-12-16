@@ -9,9 +9,6 @@ description = "ERP Map: Google My Maps rate-label prototype and public LTA/data.
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    # Pinned exactly: the committed assets/erp-icons PNGs are only
-    # byte-reproducible with this Pillow release (rasterizer/encoder drift
-    # between versions changes rendering slightly).
     "Pillow==13.0.0",
 ]
 
@@ -33,19 +30,11 @@ where = ["src"]
 "erpmap.web" = ["*.js"]
 
 [tool.ruff]
-# Matches requires-python above; keep in sync.
 target-version = "py311"
-# The existing code runs to ~116 columns; 120 keeps the linter honest
-# without churn. Raising it needs a reason, not just a long line.
 line-length = 120
 
 [tool.ruff.lint]
-# Pragmatic baseline: pycodestyle (E, W), pyflakes (F), isort (I),
-# pyupgrade (UP), bugbear (B), simplify (SIM). Deliberately no S (bandit)
-# or opinionated style rules; add rules only with a justification.
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 
 [tool.ruff.lint.per-file-ignores]
-# browser.py embeds AppleScript templates in f-strings: wrapping a line
-# would insert newlines into the generated AppleScript and change behaviour.
 "src/erpmap/browser.py" = ["E501"]

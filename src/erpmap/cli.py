@@ -1,5 +1,3 @@
-"""Inspect and update My Maps through a signed-in editor session."""
-
 import argparse
 import json
 import re
@@ -107,7 +105,7 @@ def rate_label(value):
 
 
 def main():
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description="Inspect and update My Maps through a signed-in editor session.")
     session = cli.add_mutually_exclusive_group()
     session.add_argument("--cookies", type=Path, help="private Netscape-format cookie jar for a signed-in editor")
     session.add_argument(
@@ -146,7 +144,6 @@ def main():
             else:
                 result = client.set_rate(args.map_id, args.layer, args.marker, args.previous, args.to, args.apply)
     except (OSError, MyMapsError) as error:
-        # File errors can include private paths or cookie-jar input data.
         if isinstance(error, MyMapsError):
             message = str(error)
         elif args.browser:

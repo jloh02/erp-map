@@ -1,0 +1,6 @@
+id: no-comments-js
+language: javascript
+severity: error
+message: Comments are banned in this repository. Make the code self-documenting; put rationale in the PR description, an issue, or docs/CODING_STANDARDS.md.
+rule:
+  kind: comment
