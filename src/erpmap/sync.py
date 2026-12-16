@@ -13,7 +13,7 @@ path for any line geometry).
 - spec builders turn repo data into features: ``--from-joined`` (production:
   the rates spine in ``data/erp/gantry-joined-*.json`` + rates -> one point
   per placed gantry at its line midpoint, the E|R|P sign-plate icon at
-  scale 0.15, compact base-rate descriptions; ``--icon-file``/``--icon-scale``
+  scale 0.1125, compact base-rate descriptions; ``--icon-file``/``--icon-scale``
   override the plate look) or ``--from-kml`` (design test: point placemarks
   of a KML, icons resolved from their hrefs; LineString placemarks are
   skipped with a counted note, never an error).
@@ -83,10 +83,11 @@ GITHUB_RAW = re.compile(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([
 RAW_GITHUB_REPO = ("jloh02", "erp-map")
 ID_RE = re.compile(r"[A-Za-z0-9_-]+")
 # The approved production marker look (2026-12-15): the E|R|P sign plate at
-# scale 0.15, display-space-center anchor, compact base-rate descriptions.
+# scale 0.1125 (25% smaller than the original 0.15, 2026-12-16),
+# display-space-center anchor, compact base-rate descriptions.
 # --icon-file / --icon-scale override it.
 DEFAULT_ICON_FILE = "assets/erp-icons/erp-sign-plate.png"
-DEFAULT_ICON_SCALE = 0.15
+DEFAULT_ICON_SCALE = 0.1125
 WIRE_TEST_NOTES = REPO_ROOT / "notes" / "research" / "wire-test-verdicts-2026-12.md"
 
 

@@ -163,10 +163,10 @@ class IconSpecAnchorTests(unittest.TestCase):
     def test_display_space_center_at_other_scales(self):
         # 128x128 at 0.5: displayed center is (32, 32), NOT the native (64, 64).
         self.assertEqual(IconSpec.from_png(FAKE_PNG_128, "x.png", scale=0.5).anchor, (32, 32))
-        # The committed 384x100 plate at the approved 0.15: (29, 8), not (192, 50).
+        # The committed 384x100 plate at the approved 0.1125: (22, 6), not (192, 50).
         plate = (REPO_ROOT / DEFAULT_ICON_FILE).read_bytes()
         self.assertEqual(png_size(plate), (384, 100))
-        self.assertEqual(IconSpec.from_png(plate, DEFAULT_ICON_FILE, scale=0.15).anchor, (29, 8))
+        self.assertEqual(IconSpec.from_png(plate, DEFAULT_ICON_FILE, scale=0.1125).anchor, (22, 6))
 
     def test_anchor_clamps_to_at_least_one_pixel(self):
         # A tiny displayed icon: round(2*0.15/2) == 0 must clamp to 1.
@@ -449,15 +449,15 @@ class JoinedSpecTests(unittest.TestCase):
         self.assertEqual(three.description, "No ERP charge at this gantry\n" + RATES_VALIDITY_WINDOW)
         self.assertEqual([g["gantry_id"] for g in gaps], [2])  # gaps reported, never placed
         # The approved plate look is the default for EVERY feature: the E|R|P
-        # sign plate at 0.15 with the display-space-center anchor.
+        # sign plate at 0.1125 with the display-space-center anchor.
         plate = (REPO_ROOT / DEFAULT_ICON_FILE).read_bytes()
         width, height = png_size(plate)
         self.assertEqual((width, height), (384, 100))
         for feature in features:
             self.assertEqual(feature.icon.source, DEFAULT_ICON_FILE)
             self.assertEqual(feature.icon.scale, DEFAULT_ICON_SCALE)
-            self.assertEqual(feature.icon.scale, 0.15)
-            self.assertEqual(feature.icon.anchor, (max(1, round(width * 0.15 / 2)), max(1, round(height * 0.15 / 2))))
+            self.assertEqual(feature.icon.scale, 0.1125)
+            self.assertEqual(feature.icon.anchor, (max(1, round(width * 0.1125 / 2)), max(1, round(height * 0.1125 / 2))))
             self.assertEqual(feature.icon.b64, base64.b64encode(plate).decode("ascii"))
 
     def test_icon_file_override_applies_to_every_feature(self):
