@@ -65,10 +65,20 @@ from erpmap.sync import (
     verify_readback,
     wire_test_stages,
 )
+from erpmap.vehicle_classes import VehicleClassError
 
 MID = "map-123"
 LAYER = "layer-target"
 ICON_LAYER = "layer-protected"
+
+# Synthetic vehicle factors mirroring the rates artefact's vehicle_factors, for
+# the per-class rate-rendering tests below.
+VEHICLE_FACTORS = {
+    "motorcycle": 0.5,
+    "passenger_car_light_good_taxi": 1.0,
+    "heavy_good_vehicle_small_bus": 1.5,
+    "very_heavy_good_vehicle_big_bus": 2.0,
+}
 
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -241,6 +251,94 @@ class BaseRateTableTests(unittest.TestCase):
             "schedule": [{"start": "07:30", "end": "09:00", "slot": "07:30 - 09:00", "base_rate": 0.0}],
         }
         self.assertEqual(base_rate_table(entry), "No ERP charge at this gantry\n" + RATES_VALIDITY_WINDOW)
+
+
+class BaseRateTableVehicleClassTests(unittest.TestCase):
+    """Per-class tap cards: the base rate multiplied by that class's PDF factor.
+
+    The header names the class and its multiplier, so a scaled number is never
+    misread as the published base rate. The default (no class) stays the car
+    base rate exactly - covered by BaseRateTableTests above.
+    """
+
+    ENTRY = {
+        "day_type": "weekdays",
+        "schedule": [
+            {"start": "08:00", "end": "09:00", "slot": "08:00 - 09:00", "base_rate": 2.5},
+            {"start": "09:00", "end": "10:00", "slot": "09:00 - 10:00", "base_rate": 0.0},  # off-peak
+        ],
+    }
+
+    def test_motorcycle_halves_the_base_rate(self):
+        self.assertEqual(
+            base_rate_table(self.ENTRY, "motorcycle", VEHICLE_FACTORS),
+            "Weekdays · Motorcycle rate per gantry (×0.5 of car base rate)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
+            "08:00 - 09:00  $1.25\n"
+            "free otherwise · no ERP on Sat, Sun & public holidays",
+        )
+
+    def test_heavy_goods_vehicle_raises_the_base_rate(self):
+        self.assertEqual(
+            base_rate_table(self.ENTRY, "hgv", VEHICLE_FACTORS),
+            "Weekdays · Heavy goods vehicle rate per gantry (×1.5 of car base rate)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
+            "08:00 - 09:00  $3.75\n"
+            "free otherwise · no ERP on Sat, Sun & public holidays",
+        )
+
+    def test_very_heavy_goods_vehicle_doubles_the_base_rate(self):
+        self.assertEqual(
+            base_rate_table(self.ENTRY, "vhg", VEHICLE_FACTORS),
+            "Weekdays · Very heavy goods vehicle rate per gantry (×2 of car base rate)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
+            "08:00 - 09:00  $5.00\n"
+            "free otherwise · no ERP on Sat, Sun & public holidays",
+        )
+
+    def test_car_class_states_the_base_multiplier(self):
+        self.assertEqual(
+            base_rate_table(self.ENTRY, "car", VEHICLE_FACTORS),
+            "Weekdays · Passenger car / taxi / light goods vehicle rate per gantry (car base rate)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
+            "08:00 - 09:00  $2.50\n"
+            "free otherwise · no ERP on Sat, Sun & public holidays",
+        )
+
+    def test_adjacent_same_rate_bands_still_collapse_after_scaling(self):
+        entry = {
+            "day_type": "weekdays",
+            "schedule": [
+                {"start": "08:00", "end": "09:00", "slot": "08:00 - 09:00", "base_rate": 1.5},
+                {"start": "09:00", "end": "10:00", "slot": "09:00 - 10:00", "base_rate": 1.5},
+            ],
+        }
+        self.assertEqual(
+            base_rate_table(entry, "motorcycle", VEHICLE_FACTORS),
+            "Weekdays · Motorcycle rate per gantry (×0.5 of car base rate)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
+            "08:00 - 10:00  $0.75\n"
+            "free otherwise · no ERP on Sat, Sun & public holidays",
+        )
+
+    def test_free_gantry_is_class_independent(self):
+        entry = {"day_type": "weekdays", "schedule": [{"slot": "08:00 - 09:00", "base_rate": 0.0}]}
+        self.assertEqual(
+            base_rate_table(entry, "motorcycle", VEHICLE_FACTORS),
+            "No ERP charge at this gantry\n" + RATES_VALIDITY_WINDOW,
+        )
+
+    def test_unknown_class_fails_loudly(self):
+        with self.assertRaises(VehicleClassError):
+            base_rate_table(self.ENTRY, "spacecraft", VEHICLE_FACTORS)
+
+    def test_class_missing_from_factors_fails_loudly(self):
+        with self.assertRaises(VehicleClassError):
+            base_rate_table(self.ENTRY, "motorcycle", {"passenger_car_light_good_taxi": 1.0})
+
+    def test_class_without_factors_fails_loudly(self):
+        with self.assertRaises(VehicleClassError):
+            base_rate_table(self.ENTRY, "motorcycle", None)
 
 
 class RatesSourceCanaryTests(unittest.TestCase):
@@ -418,6 +516,12 @@ RATES_FIXTURE = {
             ],
         },
     },
+    "vehicle_factors": {
+        "motorcycle": 0.5,
+        "passenger_car_light_good_taxi": 1.0,
+        "heavy_good_vehicle_small_bus": 1.5,
+        "very_heavy_good_vehicle_big_bus": 2.0,
+    },
 }
 
 
@@ -490,6 +594,30 @@ class JoinedSpecTests(unittest.TestCase):
         joined["spine"][0]["gantry_id"] = 99
         with self.assertRaises(SyncError):
             self.build(joined=joined)
+
+    def test_vehicle_class_renders_scaled_rates(self):
+        features, _ = self.build(vehicle_class="motorcycle")
+        one, three = features  # gantry 1 (charged), gantry 3 (free)
+        self.assertEqual(
+            one.description,
+            "Weekdays · Motorcycle rate per gantry (×0.5 of car base rate)\n"
+            "Effective 23 Nov - 31 Dec 2026\n"
+            "08:00 - 08:05  $0.50\n"
+            "08:05 - 09:00  $0.25\n"
+            "free otherwise · no ERP on Sat, Sun & public holidays",
+        )
+        # A free gantry reads the same status statement for every class.
+        self.assertEqual(three.description, "No ERP charge at this gantry\n" + RATES_VALIDITY_WINDOW)
+
+    def test_vehicle_class_unknown_fails_loudly(self):
+        with self.assertRaises(VehicleClassError):
+            self.build(vehicle_class="spacecraft")
+
+    def test_vehicle_class_without_factors_fails_loudly(self):
+        rates = json.loads(json.dumps(RATES_FIXTURE))
+        del rates["vehicle_factors"]
+        with self.assertRaises(VehicleClassError):
+            self.build(rates=rates, vehicle_class="motorcycle")
 
 
 class PlanDiffTests(unittest.TestCase):
@@ -901,6 +1029,24 @@ class CliTests(unittest.TestCase):
             code = main(["--map-id", MID, "--layer", LAYER, "--from-kml", "x.kml", "--icon-file", "icon.png"])
         self.assertEqual(code, 1)
         self.assertIn("--from-joined", err.getvalue())
+
+    def test_vehicle_class_parsed_and_refused_without_from_joined(self):
+        parser = build_parser()
+        args = parser.parse_args(["--map-id", MID, "--layer", LAYER, "--from-joined", "--vehicle-class", "moto"])
+        self.assertEqual(args.vehicle_class, "moto")
+        # main() refuses --vehicle-class outside --from-joined before any transport is built.
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = main(["--map-id", MID, "--layer", LAYER, "--from-kml", "x.kml", "--vehicle-class", "moto"])
+        self.assertEqual(code, 1)
+        self.assertIn("--from-joined", err.getvalue())
+
+    def test_vehicle_class_typo_fails_before_any_io(self):
+        # An unknown class is caught in main() before the browser transport or
+        # any file is touched: no network, no reads, just a loud exit.
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = main(["--map-id", MID, "--layer", LAYER, "--from-joined", "--vehicle-class", "spacecraft"])
+        self.assertEqual(code, 1)
+        self.assertIn("spacecraft", err.getvalue())
 
     def test_line_surface_is_gone(self):
         parser = build_parser()

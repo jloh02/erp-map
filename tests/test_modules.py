@@ -13,6 +13,7 @@ MODULES = [
     "erpmap.browser",
     "erpmap.icons",
     "erpmap.paths",
+    "erpmap.vehicle_classes",
     "erpmap.pipeline",
     "erpmap.pipeline.fetch",
     "erpmap.pipeline.pdf_rates",

@@ -70,6 +70,14 @@ from erpmap.browser import BrowserTestError, evaluate, find_tab
 from erpmap.client import DESCRIPTION_KEY, NAME_KEY, RATE_KEY
 from erpmap.paths import REPO_ROOT
 from erpmap.pipeline.preview_map import archive_geometry_map, midpoint, split_rows
+from erpmap.vehicle_classes import (
+    VehicleClassError,
+    label_for,
+    resolve_vehicle_class,
+    scaled_rate,
+    vehicle_class_names,
+    vehicle_factor,
+)
 
 # Attribute keys on the wire (spike note section 3.3; the str: values are
 # base64 of the plain column names). NAME/DESCRIPTION/RATE come from client.py.
@@ -318,7 +326,19 @@ def _collapse_bands(charged: list[dict]) -> list[str]:
 RATES_VALIDITY_WINDOW = "Effective 23 Nov - 31 Dec 2026"
 
 
-def base_rate_table(entry: dict) -> str:
+def _multiplier_note(factor: float) -> str:
+    """Plain-language multiplier suffix for a vehicle-class rate header.
+
+    The base rate is the car (x1.0) rate; every other class is stated as its
+    multiplier of that base so a tap card never reads a scaled number as the
+    published base.
+    """
+    if factor == 1.0:
+        return "car base rate"
+    return f"\u00d7{factor:g} of car base rate"
+
+
+def base_rate_table(entry: dict, vehicle_class: str | None = None, factors: dict | None = None) -> str:
     """Compact tap-card description: charged base-rate bands only.
 
     Off-peak $0.00 bands are noise on a tap card; show the charged windows,
@@ -335,12 +355,29 @@ def base_rate_table(entry: dict) -> str:
     status statement plus the validity window. Most of them are non-operational
     ahead of the ERP 2 cutover, so "free all day" would imply a charge that
     never returns.
+
+    With ``vehicle_class`` set (a canonical key, alias or label - see
+    erpmap.vehicle_classes), each charged band shows that class's rate: the
+    published base rate multiplied by the class's PDF factor, and the header
+    names the class and its multiplier ("Motorcycle ... x0.5 of car base
+    rate"). ``factors`` is the rates artefact's vehicle_factors block; a class
+    request without usable factors fails loudly. Left unset (the default), the
+    table is the car base rate exactly as before.
     """
     charged = [b for b in entry.get("schedule", []) if (b.get("base_rate") or 0) > 0]
+    key = factor = None
+    if vehicle_class is not None:
+        key = resolve_vehicle_class(vehicle_class)
+        factor = vehicle_factor(key, factors)
+        charged = [{**b, "base_rate": scaled_rate(b["base_rate"], factor)} for b in charged]
     if not charged:
         return f"No ERP charge at this gantry\n{RATES_VALIDITY_WINDOW}"
     day = entry.get("day_type") or "all days"
-    lines = [f"{day.capitalize()} · base rate per gantry (car)", RATES_VALIDITY_WINDOW]
+    if key is None:
+        header = f"{day.capitalize()} · base rate per gantry (car)"
+    else:
+        header = f"{day.capitalize()} · {label_for(key)} rate per gantry ({_multiplier_note(factor)})"
+    lines = [header, RATES_VALIDITY_WINDOW]
     lines.extend(_collapse_bands(charged))
     lines.append("free otherwise · no ERP on Sat, Sun & public holidays")
     return "\n".join(lines)
@@ -352,6 +389,7 @@ def features_from_joined(
     icon_scale: float | None = None,
     icon_anchor: tuple[int, int] | None = None,
     icon_override: Path | None = None,
+    vehicle_class: str | None = None,
 ) -> tuple[list[Feature], list[dict]]:
     """Production spec: one midpoint point per placed spine gantry.
 
@@ -361,8 +399,11 @@ def features_from_joined(
     at DEFAULT_ICON_SCALE, display-space-center anchor) with the compact
     base-rate description; ``icon_override`` (--icon-file) and ``icon_scale``
     (--icon-scale) override the plate. The per-bearing compass-badge manifest
-    selection is gone: the plate is the product look (2026-12-15). Returns
-    (features, gap_rows).
+    selection is gone: the plate is the product look (2026-12-15). ``vehicle_class``
+    renders every description at one vehicle class's rate (base x that class's PDF
+    multiplier - see erpmap.vehicle_classes) instead of the car base rate; an unknown
+    class, or a rates artefact whose vehicle_factors lack it, fails loudly before any
+    feature is built. Returns (features, gap_rows).
     """
     if icon_scale is None:
         icon_scale = DEFAULT_ICON_SCALE
@@ -372,6 +413,11 @@ def features_from_joined(
     if rates_data.get("effective_date") != effective_date:
         raise SyncError(f"effective-date mismatch: joined={effective_date} rates={rates_data.get('effective_date')}")
     rates_by_id = {int(gid): entry for gid, entry in rates_data["gantries"].items()}
+    factors = rates_data.get("vehicle_factors")
+    if vehicle_class is not None:
+        # Fail loudly before building any feature: an unknown class, or a rates
+        # artefact whose vehicle_factors lack this class, must abort the spec.
+        resolve_vehicle_class(vehicle_class, factors)
 
     placed, gaps = split_rows(joined["spine"], archive_geometry_map(joined))
     features = []
@@ -396,7 +442,7 @@ def features_from_joined(
             Feature(
                 id=f"erp-gantry-{gid}",
                 name=f"{gid} \u00b7 {row['location']}",
-                description=base_rate_table(entry),
+                description=base_rate_table(entry, vehicle_class, factors),
                 point=(lon, lat),
                 icon=IconSpec.from_png(icon_path.read_bytes(), icon_file, icon_scale, icon_anchor),
             )
@@ -1449,6 +1495,16 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"use a single icon asset for every feature, overriding the {DEFAULT_ICON_FILE} default "
         "(--from-joined only)",
     )
+    cli.add_argument(
+        "--vehicle-class",
+        default=None,
+        metavar="NAME",
+        help=(
+            "render rates for one vehicle class (base rate x its PDF multiplier) instead of the car "
+            "base rate; one of: " + ", ".join(vehicle_class_names()) + " (or a short alias: car, moto, "
+            "hgv, vhg). Sync one layer per class to get per-class layers (--from-joined only)"
+        ),
+    )
     cli.add_argument("--joined", default=str(REPO_ROOT / "data" / "erp" / "gantry-joined-2026-11-23.json"))
     cli.add_argument("--rates", default=str(REPO_ROOT / "data" / "erp" / "gantry-rates-2026-11-23.json"))
     cli.add_argument(
@@ -1481,6 +1537,17 @@ def main(argv=None) -> int:
     if args.icon_file and not args.from_joined:
         print("--icon-file applies to --from-joined specs only", file=sys.stderr)
         return 1
+    if args.vehicle_class and not args.from_joined:
+        print("--vehicle-class applies to --from-joined specs only", file=sys.stderr)
+        return 1
+    if args.vehicle_class:
+        try:
+            # Resolve against the registry now, so a typo fails before any I/O;
+            # the rates artefact's own factors are validated when features build.
+            resolve_vehicle_class(args.vehicle_class)
+        except VehicleClassError as error:
+            print(str(error), file=sys.stderr)
+            return 1
 
     try:
         transport = BrowserTransport(args.map_id, timeout=args.timeout)
@@ -1499,6 +1566,7 @@ def main(argv=None) -> int:
                 Path(args.rates),
                 args.icon_scale,
                 icon_override=Path(args.icon_file) if args.icon_file else None,
+                vehicle_class=args.vehicle_class,
             )
             skipped_lines = []
         else:

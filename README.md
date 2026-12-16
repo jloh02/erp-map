@@ -90,6 +90,25 @@ erpmap-sync apply --map-id MAP_ID --layer LAYER_ID --from-kml FILE --protect ICO
 - **Readback.** Every batch is followed by a full model re-read asserted against the plan (ids, names, descriptions, rates, geometry, icon hashes/anchor/scale, protected-layer counts, exact marker set), plus one KML export diff at the end (freshly written features may lag the export — recorded, not failed).
 - **Automation posture.** The scheduled, unattended job is `plan` only (read-only canary). `apply` is human-gated: run it yourself after reviewing the plan. The tools use the My Maps editor's internal mutate format and may need updates if it changes; keep write volume at human-edit scale.
 
+## Vehicle-class layers (multipliers)
+
+The LTA 1PCU base-rate table publishes one base rate per gantry plus a multiplier for each other vehicle class: **Motorcycle ×0.5**, **Passenger car / taxi / light goods vehicle ×1.0** (the base rate itself), **Heavy goods vehicle ×1.5**, **Very heavy goods vehicle ×2.0**. `--vehicle-class` renders rates for one class — base rate × that class's factor — so you can run one My Maps layer per class:
+
+```sh
+# Per-class preview KML. With --vehicle-class and no --out, the KML is written to
+# examples/all-erp-preview-<class>.kml, so the committed car-rate preview is never
+# overwritten; pass --out to choose the path.
+erp-preview-map --vehicle-class motorcycle
+erp-preview-map --vehicle-class hgv --out /tmp/erp-hgv.kml
+
+# One layer per class: create a layer for each class in the editor, then sync it with
+# that class's rates. plan is the read-only canary; apply is human-gated.
+erpmap-sync plan  --map-id MAP_ID --layer MOTORCYCLE_LAYER --from-joined --vehicle-class motorcycle
+erpmap-sync apply --map-id MAP_ID --layer MOTORCYCLE_LAYER --from-joined --vehicle-class motorcycle
+```
+
+The four classes and their short aliases (`car`, `pcu`/`taxi`/`lgv`, `moto`/`motorbike`, `hgv`/`truck`/`lorry`, `vhg`/`bigbus`) live in [`src/erpmap/vehicle_classes.py`](src/erpmap/vehicle_classes.py), which canaries the rates artefact's `vehicle_factors` block — a future PDF that adds, renames or drops a class fails loudly instead of being silently dropped or guessed. Class rates are base × factor, exact to the cent for the published $0.50-step base rates; tap cards and placemarks name the class and state its multiplier, so a scaled number is never misread as the published base rate. With no `--vehicle-class`, every surface renders the car base rate exactly as before. `--vehicle-class` applies to `--from-joined` specs only.
+
 ## Tests
 
 Standard-library `unittest` only, no extra dependencies; run from the repo root with the editable install active:

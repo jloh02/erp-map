@@ -61,6 +61,15 @@ from xml.sax.saxutils import escape
 
 from erpmap.paths import REPO_ROOT
 from erpmap.pipeline.join import MATCH_THRESHOLD_M, TIE_WINDOW_M
+from erpmap.vehicle_classes import (
+    VehicleClassError,
+    label_for,
+    resolve_vehicle_class,
+    scaled_rate,
+    slug_for,
+    vehicle_class_names,
+    vehicle_factor,
+)
 
 # --------------------------------------------------------------------------- #
 # Pins / defaults (repo-relative; the tool requires a checkout, like the rest
@@ -133,21 +142,33 @@ def nearest_icon(icons, bearing_deg):
 # --------------------------------------------------------------------------- #
 # Content builders
 # --------------------------------------------------------------------------- #
-def rate_summary(entry, effective_date) -> str:
-    """Compact one-line schedule summary: consecutive equal-rate slots merged."""
+def rate_summary(entry, effective_date, vehicle_class=None, factors=None) -> str:
+    """Compact one-line schedule summary: consecutive equal-rate slots merged.
+
+    With ``vehicle_class`` set, every slot shows that class's rate (the published
+    base rate x its PDF multiplier - see erpmap.vehicle_classes) and the summary
+    names the class and its multiplier instead of "1PCU rates".
+    """
     schedule = entry.get("schedule") or []
     if not schedule:
         raise SystemExit(f"fatal: rates entry has an empty schedule: {entry.get('location', '?')}")
+    key = resolve_vehicle_class(vehicle_class) if vehicle_class is not None else None
+    factor = vehicle_factor(key, factors) if key is not None else None
     runs = []  # [rate, start, end] merged runs
     for slot in schedule:
         rate = float(slot["base_rate"])
+        if factor is not None:
+            rate = scaled_rate(rate, factor)
         if runs and runs[-1][0] == rate:
             runs[-1][2] = slot["end"]
         else:
             runs.append([rate, slot["start"], slot["end"]])
     parts = [f"S${rate:.2f} {start}-{end}" for rate, start, end in runs]
     day_type = entry.get("day_type", "unknown")
-    return f"{day_type} 1PCU rates (effective {effective_date}): " + "; ".join(parts)
+    if key is None:
+        return f"{day_type} 1PCU rates (effective {effective_date}): " + "; ".join(parts)
+    multiplier = "1PCU base" if factor == 1.0 else f"\u00d7{factor:g} of 1PCU base"
+    return f"{day_type} {label_for(key)} rates ({multiplier}, effective {effective_date}): " + "; ".join(parts)
 
 
 def position_line(row) -> str:
@@ -218,14 +239,21 @@ def split_rows(spine, archive_map):
     return placed, gaps
 
 
-def document_description(placed_count, gap_rows, spine_total, effective_date, attribution) -> str:
+def document_description(placed_count, gap_rows, spine_total, effective_date, attribution, rate_basis=None) -> str:
     unmatched = sum(1 for r in gap_rows if r["status"] != MATCHED)
     crosswalk_no_geom = len(gap_rows) - unmatched
-    return " ".join(
+    parts = [
+        "All-ERP product preview: every ERP gantry the verified data can place, shown as the "
+        "[ERP] badge (blue-and-white badge, upright ERP label, white arrow along the assumed "
+        "travel direction).",
+    ]
+    if rate_basis is not None:
+        parts.append(
+            f"Rates shown are {rate_basis}: the published 1PCU base rate multiplied by this "
+            "vehicle class's factor from the LTA 1PCU rate table."
+        )
+    parts.extend(
         [
-            "All-ERP product preview: every ERP gantry the verified data can place, shown as the "
-            "[ERP] badge (blue-and-white badge, upright ERP label, white arrow along the assumed "
-            "travel direction).",
             f"Placed: {placed_count} of {spine_total} rates-spine gantries with verified geometry "
             f"(rates effective {effective_date}).",
             f"Not placed (no verified geometry): {len(gap_rows)} spine ids "
@@ -237,12 +265,13 @@ def document_description(placed_count, gap_rows, spine_total, effective_date, at
             attribution,
         ]
     )
+    return " ".join(parts)
 
 
 # --------------------------------------------------------------------------- #
 # KML assembly
 # --------------------------------------------------------------------------- #
-def _placemark_xml(row, rates_by_id, icons, effective_date) -> str:
+def _placemark_xml(row, rates_by_id, icons, effective_date, vehicle_class=None, factors=None) -> str:
     gid = row["gantry_id"]
     line = row["geometry"]
     if not isinstance(line, list) or len(line) < 2:
@@ -259,7 +288,7 @@ def _placemark_xml(row, rates_by_id, icons, effective_date) -> str:
         raise SystemExit(f"fatal: spine gantry {gid} has no rates schedule entry")
     description = "\n".join(
         [
-            rate_summary(entry, effective_date),
+            rate_summary(entry, effective_date, vehicle_class, factors),
             position_line(row),
             BEARING_CAVEAT,
         ]
@@ -286,16 +315,32 @@ def _placemark_xml(row, rates_by_id, icons, effective_date) -> str:
     )
 
 
-def build_kml(placed, gap_rows, rates_by_id, icons, effective_date, attribution) -> str:
+def build_kml(
+    placed, gap_rows, rates_by_id, icons, effective_date, attribution, vehicle_class=None, factors=None
+) -> str:
+    key = resolve_vehicle_class(vehicle_class, factors) if vehicle_class is not None else None
+    if key is None:
+        doc_name = f"All ERP gantries | [ERP] badge preview (rates {effective_date})"
+        rate_basis = None
+    else:
+        label = label_for(key)
+        factor = vehicle_factor(key, factors)
+        multiplier = "1PCU base" if factor == 1.0 else f"\u00d7{factor:g} of 1PCU base"
+        rate_basis = f"{label} rates ({multiplier})"
+        doc_name = f"All ERP gantries | [ERP] badge preview ({label} rates, {effective_date})"
     doc_desc = escape(
-        document_description(len(placed), gap_rows, len(placed) + len(gap_rows), effective_date, attribution)
+        document_description(
+            len(placed), gap_rows, len(placed) + len(gap_rows), effective_date, attribution, rate_basis
+        )
     )
-    placemarks = "\n".join(_placemark_xml(row, rates_by_id, icons, effective_date) for row in placed)
+    placemarks = "\n".join(
+        _placemark_xml(row, rates_by_id, icons, effective_date, vehicle_class, factors) for row in placed
+    )
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<kml xmlns="http://www.opengis.net/kml/2.2">',
         "  <Document>",
-        f"    <name>All ERP gantries | [ERP] badge preview (rates {effective_date})</name>",
+        f"    <name>{doc_name}</name>",
         f"    <description>{doc_desc}</description>",
         placemarks,
         "  </Document>",
@@ -356,7 +401,25 @@ def main(argv=None):
     ap.add_argument("--joined", default=str(DEFAULT_JOINED), help="joined spine JSON (erp-join output)")
     ap.add_argument("--rates", default=str(DEFAULT_RATES), help="rates JSON (spine schedules)")
     ap.add_argument("--manifest", default=str(DEFAULT_MANIFEST), help="icon manifest JSON")
-    ap.add_argument("--out", default=str(DEFAULT_OUT), help="KML output path (committed artifact)")
+    ap.add_argument(
+        "--out",
+        default=None,
+        help=(
+            "KML output path (default: examples/all-erp-preview.kml, or "
+            "examples/all-erp-preview-<class>.kml with --vehicle-class; committed artifact)"
+        ),
+    )
+    ap.add_argument(
+        "--vehicle-class",
+        default=None,
+        metavar="NAME",
+        help=(
+            "render rates for one vehicle class (base rate x its PDF multiplier) instead of the car "
+            "base rate; one of: "
+            + ", ".join(vehicle_class_names())
+            + " (or a short alias: car, moto, hgv, vhg). One layer per class gives per-class layers."
+        ),
+    )
     ap.add_argument(
         "--gaps-out",
         default=None,
@@ -381,11 +444,24 @@ def main(argv=None):
         raise SystemExit("fatal: joined spine is empty")
     rates_by_id = {int(gid): entry for gid, entry in rates_data["gantries"].items()}
 
+    factors = rates_data.get("vehicle_factors")
+    vehicle_class = args.vehicle_class
+    if vehicle_class is not None:
+        try:
+            vehicle_class = resolve_vehicle_class(vehicle_class, factors)
+        except VehicleClassError as error:
+            raise SystemExit(f"fatal: {error}") from error
+
     placed, gaps = split_rows(spine, archive_geometry_map(joined))
     attribution = joined["metadata"].get("attribution", "")
 
-    kml = build_kml(placed, gaps, rates_by_id, icons, effective_date, attribution)
-    out_path = Path(args.out)
+    kml = build_kml(placed, gaps, rates_by_id, icons, effective_date, attribution, vehicle_class, factors)
+    if args.out:
+        out_path = Path(args.out)
+    elif vehicle_class is not None:
+        out_path = REPO_ROOT / "examples" / f"all-erp-preview-{slug_for(vehicle_class)}.kml"
+    else:
+        out_path = DEFAULT_OUT
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(kml)
