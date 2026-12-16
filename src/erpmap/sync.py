@@ -1537,13 +1537,14 @@ def main(argv=None) -> int:
     if args.icon_file and not args.from_joined:
         print("--icon-file applies to --from-joined specs only", file=sys.stderr)
         return 1
-    if args.vehicle_class and not args.from_joined:
+    if args.vehicle_class is not None and not args.from_joined:
         print("--vehicle-class applies to --from-joined specs only", file=sys.stderr)
         return 1
-    if args.vehicle_class:
+    if args.vehicle_class is not None:
         try:
-            # Resolve against the registry now, so a typo fails before any I/O;
-            # the rates artefact's own factors are validated when features build.
+            # Resolve against the registry now, so a typo (or an explicitly empty
+            # value) fails before any I/O; the rates artefact's own factors are
+            # validated when features build.
             resolve_vehicle_class(args.vehicle_class)
         except VehicleClassError as error:
             print(str(error), file=sys.stderr)
@@ -1597,7 +1598,7 @@ def main(argv=None) -> int:
                 print("zero drift: layer already matches the spec")
             return 0
         return run_apply(args, transport, features)
-    except SyncError as error:
+    except (SyncError, VehicleClassError) as error:
         print(str(error), file=sys.stderr)
         return 1
 

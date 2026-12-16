@@ -448,7 +448,9 @@ def main(argv=None):
     vehicle_class = args.vehicle_class
     if vehicle_class is not None:
         try:
-            vehicle_class = resolve_vehicle_class(vehicle_class, factors)
+            key = resolve_vehicle_class(vehicle_class)
+            vehicle_factor(key, factors)  # catch a missing/invalid factor here, not inside build_kml
+            vehicle_class = key
         except VehicleClassError as error:
             raise SystemExit(f"fatal: {error}") from error
 
@@ -456,7 +458,9 @@ def main(argv=None):
     attribution = joined["metadata"].get("attribution", "")
 
     kml = build_kml(placed, gaps, rates_by_id, icons, effective_date, attribution, vehicle_class, factors)
-    if args.out:
+    if args.out is not None:
+        if not args.out:
+            raise SystemExit("fatal: --out must not be empty")
         out_path = Path(args.out)
     elif vehicle_class is not None:
         out_path = REPO_ROOT / "examples" / f"all-erp-preview-{slug_for(vehicle_class)}.kml"

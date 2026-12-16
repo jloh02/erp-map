@@ -84,6 +84,14 @@ class ResolveVehicleClassTests(unittest.TestCase):
         self.assertEqual(resolve_vehicle_class("hgv", self.factors), "heavy_good_vehicle_small_bus")
         self.assertEqual(resolve_vehicle_class("vhg", self.factors), "very_heavy_good_vehicle_big_bus")
 
+    def test_ambiguous_vehicle_aliases_are_rejected(self):
+        # "truck"/"lorry" fit either the heavy (x1.5) or very heavy (x2.0)
+        # class; mapping them low would understate the charge, so they are not
+        # accepted - callers must use the unambiguous hgv / vhg.
+        for ambiguous in ("truck", "lorry"):
+            with self.subTest(alias=ambiguous), self.assertRaises(VehicleClassError):
+                resolve_vehicle_class(ambiguous, self.factors)
+
     def test_display_label_resolves(self):
         self.assertEqual(resolve_vehicle_class("Very heavy goods vehicle"), "very_heavy_good_vehicle_big_bus")
         self.assertEqual(
@@ -135,6 +143,13 @@ class VehicleFactorTests(unittest.TestCase):
     def test_non_positive_factor_fails(self):
         with self.assertRaises(VehicleClassError):
             vehicle_factor("motorcycle", {"motorcycle": 0})
+
+    def test_non_finite_and_boolean_factors_fail(self):
+        # NaN / infinity would render as "S$nan"/"S$inf" in outputs, and a bool
+        # would sneak a silent x1.0 through float(); every one must fail loudly.
+        for bad in (float("nan"), float("inf"), float("-inf"), True, False):
+            with self.subTest(bad=bad), self.assertRaises(VehicleClassError):
+                vehicle_factor("motorcycle", {"motorcycle": bad})
 
     def test_unknown_key_fails(self):
         with self.assertRaises(VehicleClassError):

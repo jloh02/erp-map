@@ -243,6 +243,11 @@ class PreviewMapTests(unittest.TestCase):
         self.assertIn(f"Placed: {len(placed)} of {len(placed) + len(gaps)}", description)
         self.assertIn(f"{len(gaps)} spine ids", description)
 
+    def test_empty_out_is_rejected(self):
+        # --out "" must not silently fall back to the default artifact path.
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            preview_map.main(["--out", "", "--gaps-out", str(Path(tmp) / "gaps.md")])
+
 
 class PreviewMapVehicleClassTests(unittest.TestCase):
     """erp-preview-map --vehicle-class renders one class's rates (base x factor).

@@ -25,6 +25,7 @@ as the rates parser's day-type gate.
 
 from __future__ import annotations
 
+import math
 import re
 
 __all__ = [
@@ -62,8 +63,10 @@ CLASS_SLUGS: dict[str, str] = {
     "very_heavy_good_vehicle_big_bus": "vhg",
 }
 
-# Friendly command-line aliases. Deliberately excludes ambiguous terms (e.g. a
-# bare "bus" could mean the small-bus or the big-bus class).
+# Friendly command-line aliases. Deliberately excludes ambiguous terms: a bare
+# "bus" could mean the small-bus or the big-bus class, and "truck"/"lorry" fit
+# either the heavy (x1.5) or the very heavy (x2.0) class. Guessing low would
+# understate the charge, so those callers must use the unambiguous hgv / vhg.
 _CLASS_ALIASES: dict[str, str] = {
     "moto": "motorcycle",
     "motorbike": "motorcycle",
@@ -72,8 +75,6 @@ _CLASS_ALIASES: dict[str, str] = {
     "taxi": "passenger_car_light_good_taxi",
     "lgv": "passenger_car_light_good_taxi",
     "hgv": "heavy_good_vehicle_small_bus",
-    "truck": "heavy_good_vehicle_small_bus",
-    "lorry": "heavy_good_vehicle_small_bus",
     "vhg": "very_heavy_good_vehicle_big_bus",
     "bigbus": "very_heavy_good_vehicle_big_bus",
 }
@@ -136,8 +137,10 @@ def vehicle_factor(key: str, factors: dict | None) -> float:
     """The multiplier for a canonical class key, read from the rates artefact.
 
     ``factors`` is the artefact's ``vehicle_factors`` block. A missing block, a
-    missing key, a non-numeric value or a non-positive factor all fail loudly:
-    a class rate is only ever published as base x a real multiplier.
+    missing key, a non-numeric value, a non-finite value (NaN / infinity) or a
+    non-positive factor all fail loudly: a class rate is only ever published as
+    base x a real, finite, positive multiplier. Booleans are rejected too -
+    ``float(True)`` would otherwise sneak a silent x1.0 through.
     """
     if key not in VEHICLE_CLASSES:
         raise VehicleClassError(f"unknown vehicle class {key!r}; valid: {', '.join(VEHICLE_CLASSES)}")
@@ -149,10 +152,14 @@ def vehicle_factor(key: str, factors: dict | None) -> float:
             f"(published: {', '.join(sorted(factors))})"
         )
     raw = factors[key]
+    if isinstance(raw, bool):
+        raise VehicleClassError(f"vehicle factor for {key!r} is not a number: {raw!r}")
     try:
         factor = float(raw)
     except (TypeError, ValueError):
         raise VehicleClassError(f"vehicle factor for {key!r} is not a number: {raw!r}") from None
+    if not math.isfinite(factor):
+        raise VehicleClassError(f"vehicle factor for {key!r} is not a finite number: {raw!r}")
     if factor <= 0:
         raise VehicleClassError(f"vehicle factor for {key!r} must be positive, got {factor!r}")
     return factor

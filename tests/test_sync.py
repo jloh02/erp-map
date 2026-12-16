@@ -1048,6 +1048,14 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("spacecraft", err.getvalue())
 
+    def test_vehicle_class_empty_string_is_rejected(self):
+        # An explicitly empty --vehicle-class "" must fail, not be treated as
+        # "not provided" (which would silently render the car base rate).
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = main(["--map-id", MID, "--layer", LAYER, "--from-joined", "--vehicle-class", ""])
+        self.assertEqual(code, 1)
+        self.assertIn("empty", err.getvalue())
+
     def test_line_surface_is_gone(self):
         parser = build_parser()
         args = parser.parse_args(["--map-id", MID, "--layer", LAYER, "--from-joined"])
