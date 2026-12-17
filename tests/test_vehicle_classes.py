@@ -15,9 +15,11 @@ import unittest
 from erpmap.paths import REPO_ROOT
 from erpmap.vehicle_classes import (
     CLASS_SLUGS,
+    LAYER_NAMES,
     VEHICLE_CLASSES,
     VehicleClassError,
     label_for,
+    layer_name,
     resolve_vehicle_class,
     scaled_rate,
     slug_for,
@@ -198,6 +200,26 @@ class LookupHelpersTests(unittest.TestCase):
                 "very_heavy_good_vehicle_big_bus",
             ],
         )
+
+
+class LayerNameTests(unittest.TestCase):
+    """Per-class My Maps layer names — create-if-missing matches on these."""
+
+    def test_layer_names_cover_every_class(self):
+        self.assertEqual(set(LAYER_NAMES), set(VEHICLE_CLASSES))
+
+    def test_layer_names_are_date_free_and_stable(self):
+        # create-if-missing matches on the name, so it must not carry the
+        # effective date - a new rates revision must not orphan the layer.
+        for key, name in LAYER_NAMES.items():
+            with self.subTest(key=key):
+                self.assertEqual(layer_name(key), name)
+                self.assertTrue(name.startswith("ERP · "))
+                self.assertNotIn("202", name)  # no year in a layer name
+
+    def test_layer_name_unknown_fails(self):
+        with self.assertRaises(VehicleClassError):
+            layer_name("spacecraft")
 
 
 if __name__ == "__main__":

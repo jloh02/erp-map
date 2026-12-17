@@ -51,21 +51,28 @@ from erpmap.sync import (
     encode_request,
     encode_style_rule,
     encode_update_feature,
+    ensure_layer,
     features_from_joined,
     features_from_kml,
+    lv_addlayer,
     lv_deletefeatures,
+    lv_deletelayer,
     lv_updatefeatures,
+    lv_updatelayer,
     main,
+    parse_addlayer_ack,
     parse_mutate_ack,
     plan_diff,
     png_size,
     r7,
     resolve_icon_bytes,
+    retire_base,
+    run_retire_base,
     run_wire_test,
     verify_readback,
     wire_test_stages,
 )
-from erpmap.vehicle_classes import VehicleClassError
+from erpmap.vehicle_classes import VehicleClassError, layer_name, vehicle_class_names
 
 MID = "map-123"
 LAYER = "layer-target"
@@ -1056,6 +1063,41 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("empty", err.getvalue())
 
+    def test_layer_optional_with_vehicle_class(self):
+        # The per-class flow: no --layer, the target layer is derived by name.
+        parser = build_parser()
+        args = parser.parse_args(["--map-id", MID, "--from-joined", "--vehicle-class", "moto"])
+        self.assertIsNone(args.layer)
+        self.assertFalse(args.retire_base)
+
+    def test_missing_layer_without_class_or_retire_is_refused(self):
+        # No --layer, no --vehicle-class, no --retire-base: fail before any I/O.
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = main(["--map-id", MID, "--from-joined"])
+        self.assertEqual(code, 1)
+        self.assertIn("--layer is required", err.getvalue())
+
+    def test_retire_base_must_run_alone(self):
+        # Base retirement is a separate deliberate step: never in the same
+        # invocation as a spec source, an explicit layer, or a class derivation.
+        for extra in (
+            ["--layer", LAYER],
+            ["--from-joined"],
+            ["--from-kml", "x.kml"],
+            ["--from-joined", "--vehicle-class", "car"],
+        ):
+            with self.subTest(extra=extra):
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = main(["--map-id", MID, "--retire-base", *extra])
+                self.assertEqual(code, 1)
+                self.assertIn("standalone", err.getvalue())
+
+    def test_retire_base_alone_parses_without_layer(self):
+        parser = build_parser()
+        args = parser.parse_args(["--map-id", MID, "--retire-base"])
+        self.assertTrue(args.retire_base)
+        self.assertIsNone(args.layer)
+
     def test_line_surface_is_gone(self):
         parser = build_parser()
         args = parser.parse_args(["--map-id", MID, "--layer", LAYER, "--from-joined"])
@@ -1069,6 +1111,251 @@ class CliTests(unittest.TestCase):
         ):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parser.parse_args(bad)
+
+
+class LayerOpEncoderTests(unittest.TestCase):
+    """Layer-level mutate wire shapes (addlayer / deletelayer / updatelayer).
+
+    Live-proven 2026-12-17. The payload sits at the op's lV field index
+    (10 / 11 / 12 -> 9 / 10 / 11), map id at index 0, intervening fields null.
+    """
+
+    MID = "map-123"
+
+    def test_addlayer_payload_at_field_10(self):
+        lv = lv_addlayer(self.MID, 1)
+        self.assertEqual(len(lv), 10)
+        self.assertEqual(lv[0], self.MID)
+        self.assertEqual(lv[9], [None, 1])  # KU{2: kind=1}
+        self.assertTrue(all(x is None for x in lv[1:9]))
+
+    def test_deletelayer_payload_at_field_11(self):
+        lv = lv_deletelayer(self.MID, "layer-abc")
+        self.assertEqual(len(lv), 11)
+        self.assertEqual(lv[0], self.MID)
+        self.assertEqual(lv[10], ["layer-abc"])  # EU{1: layerId}
+        self.assertTrue(all(x is None for x in lv[1:10]))
+
+    def test_updatelayer_payload_at_field_12(self):
+        lv = lv_updatelayer(self.MID, "layer-abc", "ERP · Cars")
+        self.assertEqual(len(lv), 12)
+        self.assertEqual(lv[0], self.MID)
+        self.assertEqual(lv[11], ["layer-abc", "ERP · Cars"])  # jV{1: id, 2: name}
+        self.assertTrue(all(x is None for x in lv[1:11]))
+
+    def test_layer_ops_ride_the_same_envelope_as_feature_ops(self):
+        req = encode_request(self.MID, 2, [lv_addlayer(self.MID, 1)])
+        self.assertEqual(req[0], self.MID)
+        self.assertEqual(req[2], 2)
+        self.assertEqual(req[30], [[self.MID] + [None] * 8 + [[None, 1]]])
+
+
+def _real_addlayer_ack() -> str:
+    """The live-confirmed addlayer ack shape, built structurally (never hand-typed)."""
+    layer = ["P_Z0E69B0ww", "Untitled layer"]
+    mp_s = ["mp.s", 0, None, None, None, None, [layer]]  # payload at index 6
+    node = ["mp.m", 0, None, [mp_s]]
+    return ")]}'\n\n" + json.dumps([[node]])
+
+
+class ParseAddlayerAckTests(unittest.TestCase):
+    """The addlayer ack carries the created layer; extract its id, never guess."""
+
+    def test_extracts_new_layer_id(self):
+        ok, layer_id, detail = parse_addlayer_ack(_real_addlayer_ack())
+        self.assertTrue(ok, detail)
+        self.assertEqual(layer_id, "P_Z0E69B0ww")
+
+    def test_nonzero_status_is_failure(self):
+        bad = ")]}'\n" + json.dumps([[["mp.m", 2, None, []]]])
+        ok, layer_id, _ = parse_addlayer_ack(bad)
+        self.assertFalse(ok)
+        self.assertEqual(layer_id, "")
+
+    def test_malformed_or_unexpected_ack_fails_without_guessing(self):
+        cases = (
+            "",
+            "not json",
+            ")]}'\n[]",
+            ")]}'\n" + json.dumps([[["mp.m", 0, None, []]]]),  # no mp.s payload
+            ")]}'\n" + json.dumps([[["x", 0]]]),  # not an mp.m node
+            ")]}'\n" + json.dumps([[["mp.m", 0, None, [["mp.s", 0, None, None, None, None, []]]]]]),  # empty layer slot
+        )
+        for bad in cases:
+            with self.subTest(bad=bad[:24]):
+                ok, layer_id, _ = parse_addlayer_ack(bad)
+                self.assertFalse(ok)
+                self.assertEqual(layer_id, "")
+
+
+class _FakeTransport:
+    """Stands in for BrowserTransport: serves a scripted model sequence, records write_layer calls."""
+
+    def __init__(self, models, acks=()):
+        self._models = list(models)
+        self.acks = list(acks)
+        self.write_calls = []
+
+    @property
+    def model(self):
+        return self._models[-1]
+
+    def read_model(self, target):
+        # Serve the scripted sequence; with one entry left, keep serving it.
+        if len(self._models) > 1:
+            return self._models.pop(0)
+        return self._models[0]
+
+    def write_layer(self, wire, expect_protected):
+        self.write_calls.append((wire, expect_protected))
+        body = self.acks.pop(0) if self.acks else _ok_ack()
+        return {"aborted": None, "httpStatus": 200, "bytes": len(body), "body": body}
+
+
+def _ok_ack():
+    return ")]}'\n" + json.dumps([[["mp.m", 0, None, [["mp.s", 0]]]]])
+
+
+def _addlayer_ack(layer_id):
+    layer = [layer_id, "Untitled layer"]
+    mp_s = ["mp.s", 0, None, None, None, None, [layer]]
+    return ")]}'\n" + json.dumps([[["mp.m", 0, None, [mp_s]]]])
+
+
+def _model(layers, proto=2):
+    """A LiveModel from (id, name, marker_count) tuples."""
+    return LiveModel(
+        http_status=200,
+        token_present=True,
+        map_id_ok=True,
+        proto=proto,
+        errors=[],
+        layers={lid: {"name": nm, "marker_count": mc} for lid, nm, mc in layers},
+    )
+
+
+class LayerEnsureRetireTests(unittest.TestCase):
+    """ensure_layer / retire_base orchestration against a fake transport."""
+
+    MID = "map-123"
+    CAR = "passenger_car_light_good_taxi"  # -> "ERP · Cars"
+
+    def test_ensure_existing_returns_id_without_writing(self):
+        transport = _FakeTransport([_model([("L1", "ERP · Cars", 0)])])
+        layer_id, _ = ensure_layer(transport, self.MID, self.CAR, apply=True)
+        self.assertEqual(layer_id, "L1")
+        self.assertEqual(transport.write_calls, [])
+
+    def test_ensure_missing_plan_writes_nothing(self):
+        transport = _FakeTransport([_model([("L1", "other", 0)])])
+        layer_id, _ = ensure_layer(transport, self.MID, self.CAR, apply=False)
+        self.assertIsNone(layer_id)
+        self.assertEqual(transport.write_calls, [])
+
+    def test_ensure_missing_apply_creates_then_names(self):
+        transport = _FakeTransport(
+            [_model([("BASE", "All ERP gantries | preview", 55)])],
+            acks=[_addlayer_ack("NEW1"), _ok_ack()],
+        )
+        layer_id, _ = ensure_layer(transport, self.MID, self.CAR, apply=True)
+        self.assertEqual(layer_id, "NEW1")
+        self.assertEqual(len(transport.write_calls), 2)
+        add_wire, add_prot = transport.write_calls[0]
+        self.assertEqual(add_wire[30][0][9], [None, 1])  # addlayer at lV field 10
+        self.assertIn("BASE", add_prot)  # containment protects the existing layer
+        ren_wire, _ = transport.write_calls[1]
+        self.assertEqual(ren_wire[30][0][11], ["NEW1", "ERP · Cars"])  # updatelayer at lV field 12
+
+    def test_retire_plan_reports_without_writing(self):
+        model = _model([("BASE", "All ERP gantries | [ERP] badge preview (rates 2026-11-23)", 55)])
+        transport = _FakeTransport([model])
+        layer_id, _ = retire_base(transport, self.MID, apply=False)
+        self.assertEqual(layer_id, "BASE")
+        self.assertEqual(transport.write_calls, [])
+
+    def test_retire_apply_deletes_and_protects_others(self):
+        model = _model([("BASE", "All ERP gantries | preview", 55), ("L1", "keep", 3)])
+        transport = _FakeTransport([model], acks=[_ok_ack()])
+        layer_id, _ = retire_base(transport, self.MID, apply=True)
+        self.assertEqual(layer_id, "BASE")
+        del_wire, prot = transport.write_calls[0]
+        self.assertEqual(del_wire[30][0][10], ["BASE"])  # deletelayer at lV field 11
+        self.assertNotIn("BASE", prot)  # the deleted layer is not protected
+        self.assertEqual(prot.get("L1"), 3)  # every other layer is protected
+
+    def test_retire_absent_is_a_noop(self):
+        transport = _FakeTransport([_model([("L1", "x", 0)])])
+        layer_id, _ = retire_base(transport, self.MID, apply=True)
+        self.assertIsNone(layer_id)
+        self.assertEqual(transport.write_calls, [])
+
+
+def _class_layer_model(base_present=True, missing=()):
+    """A model with the legacy base plus the four per-class layers (minus ``missing`` names)."""
+    layers = []
+    if base_present:
+        layers.append(("BASE", "All ERP gantries | [ERP] badge preview (rates 2026-11-23)", 55))
+    for key in vehicle_class_names():
+        nm = layer_name(key)
+        if nm not in missing:
+            layers.append((f"L-{key}", nm, 0))
+    return _model(layers)
+
+
+class RunRetireBaseTests(unittest.TestCase):
+    """The standalone --retire-base step: gated report (plan) or delete (apply)."""
+
+    MID = "map-123"
+
+    def _args(self, mode):
+        return SimpleNamespace(mode=mode, map_id=self.MID)
+
+    def test_gate_refuses_while_a_class_layer_is_missing(self):
+        missing_name = layer_name("motorcycle")
+        model = _class_layer_model(missing=[missing_name])
+        for mode in ("plan", "apply"):
+            with self.subTest(mode=mode):
+                transport = _FakeTransport([model])
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = run_retire_base(self._args(mode), transport)
+                self.assertEqual(code, 1)
+                self.assertIn(missing_name, err.getvalue())
+                self.assertEqual(transport.write_calls, [])
+
+    def test_plan_reports_and_writes_nothing(self):
+        transport = _FakeTransport([_class_layer_model()])
+        code = run_retire_base(self._args("plan"), transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(transport.write_calls, [])
+
+    def test_apply_deletes_base_and_verifies_readback(self):
+        before = _class_layer_model(base_present=True)
+        after = _class_layer_model(base_present=False)
+        # Three reads: the gate read, retire_base's own re-read (base still
+        # there - it performs the delete), then the post-delete readback.
+        transport = _FakeTransport([before, before, after], acks=[_ok_ack()])
+        code = run_retire_base(self._args("apply"), transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(transport.write_calls), 1)
+        wire, prot = transport.write_calls[0]
+        self.assertEqual(wire[30][0][10], ["BASE"])  # deletelayer at lV field 11
+        self.assertNotIn("BASE", prot)  # the deleted layer is not protected
+        self.assertEqual(len(prot), 4)  # every class layer stays protected
+
+    def test_apply_readback_failure_is_reported(self):
+        before = _class_layer_model()
+        # The second read still shows the base: the delete did not take effect.
+        transport = _FakeTransport([before, before], acks=[_ok_ack()])
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = run_retire_base(self._args("apply"), transport)
+        self.assertEqual(code, 1)
+        self.assertIn("still present", err.getvalue())
+
+    def test_no_base_is_a_clean_noop(self):
+        transport = _FakeTransport([_class_layer_model(base_present=False)])
+        code = run_retire_base(self._args("apply"), transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(transport.write_calls, [])
 
 
 if __name__ == "__main__":

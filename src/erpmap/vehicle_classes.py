@@ -30,9 +30,11 @@ import re
 
 __all__ = [
     "CLASS_SLUGS",
+    "LAYER_NAMES",
     "VEHICLE_CLASSES",
     "VehicleClassError",
     "label_for",
+    "layer_name",
     "resolve_vehicle_class",
     "scaled_rate",
     "slug_for",
@@ -61,6 +63,16 @@ CLASS_SLUGS: dict[str, str] = {
     "passenger_car_light_good_taxi": "car",
     "heavy_good_vehicle_small_bus": "hgv",
     "very_heavy_good_vehicle_big_bus": "vhg",
+}
+
+# My Maps layer names for the per-class layers. create-if-missing matches on
+# these, so they carry no effective date - a re-run finds the same layer instead
+# of creating a duplicate when the rates revision changes.
+LAYER_NAMES: dict[str, str] = {
+    "motorcycle": "ERP · Motorcycles",
+    "passenger_car_light_good_taxi": "ERP · Cars",
+    "heavy_good_vehicle_small_bus": "ERP · Heavy goods",
+    "very_heavy_good_vehicle_big_bus": "ERP · Very heavy",
 }
 
 # Friendly command-line aliases. Deliberately excludes ambiguous terms: a bare
@@ -104,6 +116,14 @@ def slug_for(key: str) -> str:
         return CLASS_SLUGS[key]
     except KeyError:
         raise VehicleClassError(f"unknown vehicle class {key!r}; valid: {', '.join(CLASS_SLUGS)}") from None
+
+
+def layer_name(key: str) -> str:
+    """The My Maps layer name for a vehicle class (create-if-missing matches on this)."""
+    try:
+        return LAYER_NAMES[key]
+    except KeyError:
+        raise VehicleClassError(f"unknown vehicle class {key!r}; valid: {', '.join(VEHICLE_CLASSES)}") from None
 
 
 def resolve_vehicle_class(name: str, factors: dict | None = None) -> str:

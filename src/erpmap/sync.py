@@ -73,6 +73,7 @@ from erpmap.pipeline.preview_map import archive_geometry_map, midpoint, split_ro
 from erpmap.vehicle_classes import (
     VehicleClassError,
     label_for,
+    layer_name,
     resolve_vehicle_class,
     scaled_rate,
     vehicle_class_names,
@@ -667,6 +668,41 @@ def lv_deletefeatures(map_id: str, layer_id: str, ids: list[str]) -> list:
     return [map_id, None, gt]
 
 
+# --- layer-level ops (addlayer / deletelayer / updatelayer) ------------------ #
+# These ride the same mutate envelope as the feature ops above; the op is the
+# lV field present (10 / 11 / 12), so the payload sits at that index with the
+# intervening fields null. Wire shapes are the live-proven ones (2026-12-17
+# sanctioned test); field numbers are stable across mapspro builds, the payload
+# class names are not, so nothing here anchors on a class name.
+
+
+def lv_addlayer(map_id: str, kind: int = 1) -> list:
+    """addlayer lV item (field 10): ``KU{2: kind}``; kind=1 is a normal features layer.
+
+    The layer-proto (KU field 3) is deliberately omitted: the server then creates
+    a default-named layer, which the caller renames with ``lv_updatelayer``. A
+    one-step named create would need the layerProto schema, which is not decoded.
+    """
+    ku = [None, kind]  # KU{2: kind}
+    return [map_id] + [None] * 8 + [ku]  # KU at index 9 = lV field 10
+
+
+def lv_deletelayer(map_id: str, layer_id: str) -> list:
+    """deletelayer lV item (field 11): ``EU{1: layerId}``."""
+    eu = [layer_id]  # EU{1: layerId}
+    return [map_id] + [None] * 9 + [eu]  # EU at index 10 = lV field 11
+
+
+def lv_updatelayer(map_id: str, layer_id: str, name: str) -> list:
+    """updatelayer lV item (field 12): ``jV{1: layerId, 2: name}``.
+
+    Only id and name are set; the isHidden field (3) is left null so a rename
+    never touches visibility.
+    """
+    jv = [layer_id, name]  # jV{1: layerId, 2: name}
+    return [map_id] + [None] * 10 + [jv]  # jV at index 11 = lV field 12
+
+
 # --------------------------------------------------------------------------- #
 # Batching
 # --------------------------------------------------------------------------- #
@@ -724,6 +760,34 @@ def parse_mutate_ack(body: str) -> tuple[bool, str]:
         return False, f"unexpected ack shape: {body[:200]}"
     except (ValueError, IndexError, TypeError) as error:
         return False, f"unparseable ack ({error}): {body[:200]}"
+
+
+def parse_addlayer_ack(body: str) -> tuple[bool, str, str]:
+    """(ok, new_layer_id, detail) for an addlayer mutate response.
+
+    Same )]}'-prefixed batchdelete JSON, but the created layer rides in the ack:
+    ``data[0][0]`` is the ``mp.m`` status node and the new layer sits in the
+    nested ``mp.s`` payload whose first field is the new layer id. Navigated
+    defensively - any unexpected shape returns a clear failure rather than
+    guessing an id, because a wrong id here would rename or delete the wrong
+    layer. Live-confirmed shape (2026-12-17 sanctioned test).
+    """
+    text = body.strip()
+    if text.startswith(")]}'"):
+        text = text[4:]
+    try:
+        data = json.loads(text)
+        node = data[0][0]
+        if not (isinstance(node, list) and len(node) > 1 and node[0] == "mp.m"):
+            return False, "", f"unexpected ack shape: {body[:160]}"
+        if node[1] != 0:
+            return False, "", f"addlayer rejected, mp.m status {node[1]}"
+        layer = node[3][0][6][0]
+        if not (isinstance(layer, list) and layer and isinstance(layer[0], str) and layer[0]):
+            return False, "", f"no new-layer id in ack: {body[:160]}"
+        return True, layer[0], f"created layer {layer[0]}"
+    except (IndexError, KeyError, TypeError, ValueError) as error:
+        return False, "", f"ack shape unexpected ({error}): {body[:160]}"
 
 
 # --------------------------------------------------------------------------- #
@@ -916,12 +980,18 @@ WRITE_JS = r"""
     return JSON.stringify({ aborted: "protocol version drifted since canary: " + proto + " != " + WIRE[2] });
   }
   if (!Array.isArray(layers)) return JSON.stringify({ aborted: "layers is not a list" });
-  const tl = layers.find((l) => l[0] === TARGET);
-  if (!tl) return JSON.stringify({ aborted: "target layer missing" });
-  if ((tl[17] || []).length !== EXPECT_TARGET) {
-    return JSON.stringify({
-      aborted: "target marker count drifted: " + (tl[17] || []).length + " != " + EXPECT_TARGET,
-    });
+  if (TARGET != null) {
+    // Feature-sync writes pin the target layer at its canary marker count.
+    // Layer-level ops (addlayer / deletelayer / updatelayer) pass TARGET=null:
+    // there is no target marker count to pin, so containment rests on
+    // EXPECT_PROTECTED alone.
+    const tl = layers.find((l) => l[0] === TARGET);
+    if (!tl) return JSON.stringify({ aborted: "target layer missing" });
+    if ((tl[17] || []).length !== EXPECT_TARGET) {
+      return JSON.stringify({
+        aborted: "target marker count drifted: " + (tl[17] || []).length + " != " + EXPECT_TARGET,
+      });
+    }
   }
   for (const pid of Object.keys(EXPECT_PROTECTED)) {
     const pl = layers.find((l) => l[0] === pid);
@@ -1058,8 +1128,163 @@ class BrowserTransport:
             raise SyncError(f"write gate aborted before POST: {result['aborted']}")
         return result
 
+    def write_layer(self, wire: list, expect_protected: dict) -> dict:
+        """Gated write for a layer-level op (addlayer / deletelayer / updatelayer).
+
+        Same envelope and containment gate as :meth:`write`, but with no target
+        layer to pin (TARGET=null): containment rests on the ``expect_protected``
+        snapshot of every layer that must not drift.
+        """
+        return self.write(wire, None, None, expect_protected)
+
     def export(self) -> dict:
         return self._run(self._fill(EXPORT_JS, map_id=self.map_id))
+
+
+# --------------------------------------------------------------------------- #
+# Layer-level ops: ensure a per-class layer exists; retire the legacy base
+# --------------------------------------------------------------------------- #
+# The legacy base preview layer is the one erpmap.pipeline.preview_map generates
+# ("All ERP gantries | [ERP] badge preview (rates <date>)"). Retirement matches
+# that stable prefix, and the plan names the exact layer so a human confirms the
+# one irreversible delete.
+BASE_LAYER_PREFIX = "All ERP gantries"
+
+
+def _require_model(model: LiveModel) -> None:
+    if model.http_status != 200 or not model.map_id_ok:
+        raise SyncError(f"editor model read failed (HTTP {model.http_status}, map_id_ok={model.map_id_ok})")
+
+
+def find_layer_by_name(model: LiveModel, name: str) -> str | None:
+    """The id of the layer whose name matches exactly, else None."""
+    for layer_id, layer in model.layers.items():
+        if layer.get("name") == name:
+            return layer_id
+    return None
+
+
+def find_base_layer(model: LiveModel, prefix: str = BASE_LAYER_PREFIX) -> str | None:
+    """The id of the legacy base-preview layer (name starts with prefix), else None."""
+    for layer_id, layer in model.layers.items():
+        if (layer.get("name") or "").startswith(prefix):
+            return layer_id
+    return None
+
+
+def _protected_snapshot(model: LiveModel, exclude: set | None = None) -> dict:
+    """{layer_id: marker_count} containment snapshot, optionally minus excluded ids."""
+    exclude = exclude or set()
+    return {lid: layer.get("marker_count") for lid, layer in model.layers.items() if lid not in exclude}
+
+
+def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply: bool) -> tuple[str | None, str]:
+    """Find a vehicle class's layer by name; create and name it if missing (when apply).
+
+    Returns ``(layer_id, note)``; ``layer_id`` is None in plan mode when the layer
+    does not exist yet (apply would create it). Creation is two gated writes -
+    ``addlayer`` (the server returns the new id under the default name) then
+    ``updatelayer`` (set the intended name) - each carrying every pre-existing
+    layer as a containment snapshot, so nothing else on the map can drift.
+    """
+    name = layer_name(class_key)
+    model = transport.read_model(None)
+    _require_model(model)
+    existing = find_layer_by_name(model, name)
+    if existing is not None:
+        return existing, f"layer {name!r} already exists ({existing})"
+    if not apply:
+        return None, f"layer {name!r} is absent - apply will create and name it"
+    proto = model.proto
+    protect = _protected_snapshot(model)
+    add = transport.write_layer(encode_request(map_id, proto, [lv_addlayer(map_id, 1)]), protect)
+    ok, new_id, detail = parse_addlayer_ack(add.get("body", ""))
+    if not ok:
+        raise SyncError(f"addlayer for {name!r} failed: {detail}")
+    rename = transport.write_layer(encode_request(map_id, proto, [lv_updatelayer(map_id, new_id, name)]), protect)
+    ok2, detail2 = parse_mutate_ack(rename.get("body", ""))
+    if not ok2:
+        raise SyncError(f"renaming new layer {new_id} to {name!r} failed: {detail2}")
+    return new_id, f"created and named layer {name!r} ({new_id})"
+
+
+def retire_base(
+    transport: BrowserTransport, map_id: str, apply: bool, prefix: str = BASE_LAYER_PREFIX
+) -> tuple[str | None, str]:
+    """Delete the legacy base-preview layer (when apply); report it otherwise.
+
+    Returns ``(layer_id, note)``. This is the one irreversible step in the
+    per-class migration, so it is gated behind apply, matches only the generated
+    preview-name prefix, and protects every other layer.
+    """
+    model = transport.read_model(None)
+    _require_model(model)
+    base_id = find_base_layer(model, prefix)
+    if base_id is None:
+        return None, f"no base layer matching {prefix!r} to retire"
+    base_name = model.layers[base_id].get("name")
+    if not apply:
+        return base_id, f"would retire base layer {base_name!r} ({base_id})"
+    wire = encode_request(map_id, model.proto, [lv_deletelayer(map_id, base_id)])
+    result = transport.write_layer(wire, _protected_snapshot(model, exclude={base_id}))
+    ok, detail = parse_mutate_ack(result.get("body", ""))
+    if not ok:
+        raise SyncError(f"retiring base layer {base_name!r} failed: {detail}")
+    return base_id, f"retired base layer {base_name!r} ({base_id})"
+
+
+def run_retire_base(args, transport: BrowserTransport) -> int:
+    """The standalone ``--retire-base`` step: report (plan) or delete (apply) the legacy base layer.
+
+    Gated: refuses while any of the four per-class layers is missing, so the
+    base can only be retired once the per-class map is actually in place. On
+    apply, a full readback proves the base is gone and every other layer kept
+    its marker count.
+    """
+    model = transport.read_model(None)
+    _require_model(model)
+    class_names = [layer_name(key) for key in vehicle_class_names()]
+    found = {nm: find_layer_by_name(model, nm) for nm in class_names}
+    for nm in class_names:
+        print(f"  class layer {nm!r}: {'present' if found[nm] else 'MISSING'}")
+    base_id = find_base_layer(model)
+    if base_id is None:
+        print(f"base layer: none matching {BASE_LAYER_PREFIX!r} - nothing to retire")
+        return 0
+    base = model.layers[base_id]
+    print(f"base layer: {base.get('name')!r} ({base_id}, {base.get('marker_count')} markers)")
+    missing = [nm for nm, lid in found.items() if lid is None]
+    if missing:
+        print(
+            f"gate: the base stays until every class layer exists (missing: {', '.join(missing)})",
+            file=sys.stderr,
+        )
+        return 1
+    if args.mode != "apply":
+        print("plan: apply will delete the base layer (irreversible); nothing written")
+        return 0
+    deleted_id, note = retire_base(transport, args.map_id, apply=True)
+    print(note)
+    after = transport.read_model(None)
+    problems = []
+    if find_base_layer(after) is not None:
+        problems.append("base layer still present after the delete")
+    for lid, layer in model.layers.items():
+        if lid in (deleted_id, base_id):
+            continue
+        kept = after.layers.get(lid)
+        if kept is None:
+            problems.append(f"layer {lid} vanished")
+        elif kept.get("marker_count") != layer.get("marker_count"):
+            problems.append(
+                f"layer {lid} marker count drifted {layer.get('marker_count')} -> {kept.get('marker_count')}"
+            )
+    if problems:
+        for problem in problems:
+            print(f"readback: FAIL - {problem}", file=sys.stderr)
+        return 1
+    print(f"readback: base gone, {len(model.layers) - 1} other layer(s) unchanged")
+    return 0
 
 
 # --------------------------------------------------------------------------- #
@@ -1466,7 +1691,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cli.add_argument("--apply", action="store_true", help="shorthand for mode apply (wins over a positional 'plan')")
     cli.add_argument("--map-id", required=True, help="My Maps map id from the editor URL (never stored in the repo)")
-    cli.add_argument("--layer", required=True, help="target layer id to sync (the only layer ever written)")
+    cli.add_argument(
+        "--layer",
+        default=None,
+        help=(
+            "target layer id to sync (the only layer ever written). Omit with --from-joined --vehicle-class to "
+            "derive the per-class layer instead (created on apply if missing)."
+        ),
+    )
     source = cli.add_mutually_exclusive_group()
     source.add_argument("--from-joined", action="store_true", help="spec from the rates spine (production)")
     source.add_argument("--from-kml", metavar="PATH", help="spec from a KML's point placemarks (design test)")
@@ -1502,7 +1734,16 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "render rates for one vehicle class (base rate x its PDF multiplier) instead of the car "
             "base rate; one of: " + ", ".join(vehicle_class_names()) + " (or a short alias: car, moto, "
-            "hgv, vhg). Sync one layer per class to get per-class layers (--from-joined only)"
+            "hgv, vhg). With --from-joined and no --layer, the per-class layer is derived by name and "
+            "created on apply if missing; an explicit --layer keeps its id (--from-joined only)"
+        ),
+    )
+    cli.add_argument(
+        "--retire-base",
+        action="store_true",
+        help=(
+            "standalone step: retire (delete) the legacy base-preview layer. Refuses until all four "
+            "per-class layers exist; run alone, without --layer / --from-* / --vehicle-class"
         ),
     )
     cli.add_argument("--joined", default=str(REPO_ROOT / "data" / "erp" / "gantry-joined-2026-11-23.json"))
@@ -1521,12 +1762,28 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.apply and args.mode == "plan":
         args.mode = "apply"
-    for value, label in ((args.map_id, "map id"), (args.layer, "layer id")):
-        if not ID_RE.fullmatch(value):
-            print(f"invalid {label}: {value!r}", file=sys.stderr)
+    if not ID_RE.fullmatch(args.map_id):
+        print(f"invalid map id: {args.map_id!r}", file=sys.stderr)
+        return 1
+    retire_standalone = args.retire_base and not (args.from_joined or args.from_kml)
+    if args.retire_base and (not retire_standalone or args.layer is not None or args.vehicle_class is not None):
+        print(
+            "--retire-base is a standalone step: run it alone, without --layer / --from-* / --vehicle-class",
+            file=sys.stderr,
+        )
+        return 1
+    if args.layer is not None:
+        if not ID_RE.fullmatch(args.layer):
+            print(f"invalid layer id: {args.layer!r}", file=sys.stderr)
             return 1
-    if args.layer in args.protect:
-        print("the target layer cannot also be protected", file=sys.stderr)
+        if args.layer in args.protect:
+            print("the target layer cannot also be protected", file=sys.stderr)
+            return 1
+    elif args.vehicle_class is None and not retire_standalone:
+        print(
+            "--layer is required (or --from-joined --vehicle-class NAME to derive the per-class layer)",
+            file=sys.stderr,
+        )
         return 1
     if args.batch_size < 1 or args.batch_size > DEFAULT_BATCH_SIZE:
         print(f"--batch-size must be 1..{DEFAULT_BATCH_SIZE}", file=sys.stderr)
@@ -1540,12 +1797,13 @@ def main(argv=None) -> int:
     if args.vehicle_class is not None and not args.from_joined:
         print("--vehicle-class applies to --from-joined specs only", file=sys.stderr)
         return 1
+    class_key = None
     if args.vehicle_class is not None:
         try:
             # Resolve against the registry now, so a typo (or an explicitly empty
             # value) fails before any I/O; the rates artefact's own factors are
             # validated when features build.
-            resolve_vehicle_class(args.vehicle_class)
+            class_key = resolve_vehicle_class(args.vehicle_class)
         except VehicleClassError as error:
             print(str(error), file=sys.stderr)
             return 1
@@ -1556,7 +1814,15 @@ def main(argv=None) -> int:
             if not args.experiment:
                 print("--experiment is required for wire-test", file=sys.stderr)
                 return 1
+            if args.layer is None:
+                print(
+                    "--layer is required for wire-test (per-class layer derivation applies to plan/apply only)",
+                    file=sys.stderr,
+                )
+                return 1
             return run_wire_test(args, transport)
+        if retire_standalone:
+            return run_retire_base(args, transport)
 
         if args.from_kml:
             features, skipped_lines = features_from_kml(Path(args.from_kml), args.icon_scale)
@@ -1582,6 +1848,17 @@ def main(argv=None) -> int:
             print(f"  gap: gantry {row['gantry_id']} ({row['location']})")
         if skipped_lines:
             print(f"  skipped {len(skipped_lines)} LineString placemark(s) (points-only): {', '.join(skipped_lines)}")
+
+        if args.vehicle_class is not None and args.layer is None:
+            # Per-class flow: derive the target layer by its class name. Plan
+            # never writes; apply creates the layer (addlayer + rename) first,
+            # then syncs into it like any other target.
+            layer_id, note = ensure_layer(transport, args.map_id, class_key, apply=(args.mode == "apply"))
+            print(note)
+            if layer_id is None:
+                print(f"plan: apply will create the layer and sync {len(features)} feature(s) into it")
+                return 0
+            args.layer = layer_id
 
         if args.mode == "plan":
             model = transport.read_model(args.layer)
