@@ -1,56 +1,3 @@
-"""Generate the all-ERP preview map KML: one [ERP] badge per verified gantry.
-
-    erp-preview-map            (also: python3 -m erpmap.pipeline.preview_map)
-
-Reads the committed join and rates outputs and the icon manifest:
-
-- ``data/erp/gantry-joined-2026-11-23.json`` - rates spine with match status
-  and attached gantry-line geometry (rules: docs/erp-join-rules.md)
-- ``data/erp/gantry-rates-2026-11-23.json`` - per-gantry rate schedules
-- ``assets/erp-icons/manifest.json`` - the 16 compass [ERP] badge icons
-
-Writes:
-
-- ``examples/all-erp-preview.kml`` - the committed preview artifact: one Point
-  Placemark per spine gantry that has verified geometry, at the midpoint of its
-  attached gantry line, styled with the nearest compass [ERP] badge (blue-and-
-  white badge, upright "ERP" label, white arrow along the assumed travel
-  direction). Spine ids without geometry are NOT placed; they are listed in a
-  deterministic gap report (stdout + a local markdown note under
-  ``notes/research/``, which is gitignored). Unmatched rows are reported, never
-  guessed.
-- Standard library only; no network at generation time. Deterministic: same
-  pinned inputs -> byte-identical KML and gap report. Placemarks are sorted by
-  gantry id; nothing carries a timestamp or run id (the dates in the content
-  are the pinned data's effective dates, not run times).
-
-Icon hrefs
-----------
-Each badge href is a raw GitHub URL::
-
-    https://raw.githubusercontent.com/jloh02/erp-map/dev/assets/erp-icons/<file>
-
-The ``dev`` ref is a documented preview choice: it tracks the branch so the
-icons stay in step with the repo, and it should be pinned to a release tag once
-one exists. My Maps fetches the URL at import time, so the URL must stay
-resolvable for an imported map to keep its icons.
-
-Bearing convention (UNVERIFIED preview default)
------------------------------------------------
-Gantry lines are TRANSVERSE structures: the stored 2-point line crosses the
-carriageway, it does not run along it. Which side of the line is the travel
-direction is per-gantry curation work that has not been done. As a preview
-default this module assumes the travel direction is perpendicular to the
-stored line::
-
-    travel bearing = (line bearing + 90 degrees) mod 360
-
-where the line bearing runs from the first stored vertex to the last, and the
-nearest of the 16 compass icons is selected by angular distance. Every placed
-placemark repeats the caveat in its description; a curated gantry whose
-direction is the opposite flips its icon by 180 degrees.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -71,18 +18,12 @@ from erpmap.vehicle_classes import (
     vehicle_factor,
 )
 
-# --------------------------------------------------------------------------- #
-# Pins / defaults (repo-relative; the tool requires a checkout, like the rest
-# of the pipeline)
-# --------------------------------------------------------------------------- #
 DEFAULT_JOINED = REPO_ROOT / "data" / "erp" / "gantry-joined-2026-11-23.json"
 DEFAULT_RATES = REPO_ROOT / "data" / "erp" / "gantry-rates-2026-11-23.json"
 DEFAULT_MANIFEST = REPO_ROOT / "assets" / "erp-icons" / "manifest.json"
 DEFAULT_OUT = REPO_ROOT / "examples" / "all-erp-preview.kml"
-GAP_DIR = REPO_ROOT / "notes" / "research"  # gitignored: notes/ is local-only
+GAP_DIR = REPO_ROOT / "notes" / "research"
 
-# Raw GitHub URL the badge icons are served from (see module docstring: the
-# `dev` ref tracks the branch until a release tag exists).
 ICON_URL_BASE = "https://raw.githubusercontent.com/jloh02/erp-map/dev/"
 
 MATCHED = "matched"
@@ -95,16 +36,7 @@ BEARING_CAVEAT = (
 )
 
 
-# --------------------------------------------------------------------------- #
-# Geometry helpers
-# --------------------------------------------------------------------------- #
 def line_bearing_deg(line) -> float:
-    """Bearing (degrees clockwise from north) from the first to the last vertex.
-
-    Equirectangular approximation; gantry lines are tens of metres long, so
-    the approximation error is far below a degree. Degenerate (zero-length)
-    lines fail loudly instead of inventing a direction.
-    """
     (lon1, lat1), (lon2, lat2) = line[0], line[-1]
     dx = (lon2 - lon1) * math.cos(math.radians((lat1 + lat2) / 2.0))
     dy = lat2 - lat1
@@ -114,23 +46,15 @@ def line_bearing_deg(line) -> float:
 
 
 def travel_bearing_deg(line) -> float:
-    """Assumed travel direction along the charged carriageway.
-
-    UNVERIFIED preview default: perpendicular to the transverse gantry line
-    (see module docstring). The stored vertex order fixes one of the two
-    perpendicular directions; curation may flip it by 180 degrees.
-    """
     return (line_bearing_deg(line) + 90.0) % 360.0
 
 
 def midpoint(line):
-    """Midpoint of the gantry line (mean of first and last vertex)."""
     (lon1, lat1), (lon2, lat2) = line[0], line[-1]
     return (lon1 + lon2) / 2.0, (lat1 + lat2) / 2.0
 
 
 def nearest_icon(icons, bearing_deg):
-    """The manifest icon whose bearing is angularly nearest (ties: smaller bearing)."""
 
     def separation(icon):
         delta = abs(float(icon["bearing_degrees"]) - bearing_deg) % 360.0
@@ -139,22 +63,13 @@ def nearest_icon(icons, bearing_deg):
     return min(icons, key=lambda icon: (separation(icon), float(icon["bearing_degrees"])))
 
 
-# --------------------------------------------------------------------------- #
-# Content builders
-# --------------------------------------------------------------------------- #
 def rate_summary(entry, effective_date, vehicle_class=None, factors=None) -> str:
-    """Compact one-line schedule summary: consecutive equal-rate slots merged.
-
-    With ``vehicle_class`` set, every slot shows that class's rate (the published
-    base rate x its PDF multiplier - see erpmap.vehicle_classes) and the summary
-    names the class and its multiplier instead of "1PCU rates".
-    """
     schedule = entry.get("schedule") or []
     if not schedule:
         raise SystemExit(f"fatal: rates entry has an empty schedule: {entry.get('location', '?')}")
     key = resolve_vehicle_class(vehicle_class) if vehicle_class is not None else None
     factor = vehicle_factor(key, factors) if key is not None else None
-    runs = []  # [rate, start, end] merged runs
+    runs = []
     for slot in schedule:
         rate = float(slot["base_rate"])
         if factor is not None:
@@ -182,7 +97,6 @@ def position_line(row) -> str:
 
 
 def gap_reason(row) -> str:
-    """Why a spine row has no verified geometry. Reported, never guessed."""
     status = row["status"]
     source = row.get("match_source") or ""
     if status == MATCHED:
@@ -205,7 +119,6 @@ def gap_reason(row) -> str:
 
 
 def archive_geometry_map(joined) -> dict:
-    """shp_record -> coordinates, so crosswalk-approved rows can resolve geometry."""
     out = {}
     for rec in joined.get("archive") or []:
         record = rec.get("shp_record")
@@ -216,7 +129,6 @@ def archive_geometry_map(joined) -> dict:
 
 
 def resolve_geometry(row, archive_map):
-    """Verified geometry for a spine row: attached, else crosswalk record lookup."""
     geom = row.get("geometry")
     if geom:
         return geom
@@ -226,7 +138,6 @@ def resolve_geometry(row, archive_map):
 
 
 def split_rows(spine, archive_map):
-    """(placed, gaps): matched rows with resolvable geometry vs every other spine row."""
     placed = []
     for row in spine:
         geom = resolve_geometry(row, archive_map) if row["status"] == MATCHED else None
@@ -268,9 +179,6 @@ def document_description(placed_count, gap_rows, spine_total, effective_date, at
     return " ".join(parts)
 
 
-# --------------------------------------------------------------------------- #
-# KML assembly
-# --------------------------------------------------------------------------- #
 def _placemark_xml(row, rates_by_id, icons, effective_date, vehicle_class=None, factors=None) -> str:
     gid = row["gantry_id"]
     line = row["geometry"]
@@ -372,9 +280,6 @@ def gap_report_md(gap_rows, placed_count, spine_total, effective_date) -> str:
     return "\n".join(lines)
 
 
-# --------------------------------------------------------------------------- #
-# main
-# --------------------------------------------------------------------------- #
 def _load_json(path: Path):
     if not path.is_file():
         raise SystemExit(f"fatal: input not found: {path}")
@@ -383,7 +288,6 @@ def _load_json(path: Path):
 
 
 def _display_path(path: Path) -> str:
-    """Repo-relative when possible: never print home-directory paths."""
     try:
         return str(path.resolve().relative_to(REPO_ROOT))
     except ValueError:
@@ -449,7 +353,7 @@ def main(argv=None):
     if vehicle_class is not None:
         try:
             key = resolve_vehicle_class(vehicle_class)
-            vehicle_factor(key, factors)  # catch a missing/invalid factor here, not inside build_kml
+            vehicle_factor(key, factors)
             vehicle_class = key
         except VehicleClassError as error:
             raise SystemExit(f"fatal: {error}") from error

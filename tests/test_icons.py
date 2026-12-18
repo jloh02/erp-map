@@ -1,5 +1,3 @@
-"""Icon generation is deterministic and visually reproduces the committed assets."""
-
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,19 +8,10 @@ from erpmap import icons, paths
 
 ASSET_NAMES = sorted(entry.name for entry in (paths.REPO_ROOT / "assets" / "erp-icons").iterdir() if entry.is_file())
 
-# The committed PNGs are generated on the maintainer's macOS font stack. Other
-# machines (e.g. GitHub's macOS runners) render the same system font with
-# slightly different OS builds, so cross-machine reproduction is checked as
-# pixel similarity rather than byte identity. Same-machine generation stays
-# byte-identical (see test_two_runs_are_byte_identical) and manifest.json is
-# pure data, so byte identity applies there. Structural regressions (missing
-# glyphs, wrong shapes or colors, blank output) produce differences far above
-# the threshold; font hinting and antialiasing drift produce small ones.
-MAX_MEAN_PIXEL_DIFF = 8.0  # mean absolute per-channel pixel difference, 0-255
+MAX_MEAN_PIXEL_DIFF = 8.0
 
 
 def mean_pixel_diff(path_a, path_b):
-    """Mean absolute pixel difference (0-255) between two images' RGBA channels."""
     with Image.open(path_a) as first, Image.open(path_b) as second:
         diff = ImageChops.difference(first.convert("RGBA"), second.convert("RGBA"))
         return sum(ImageStat.Stat(diff).mean) / 4.0
