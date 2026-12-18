@@ -1,12 +1,3 @@
-"""The all-ERP preview map KML is deterministic, complete, and honest about gaps.
-
-Every count is derived from the committed data (never hardcoded): the KML must
-place exactly the spine rows that are matched with geometry, and every spine row
-without geometry must appear in the gap report instead. Icon selection is
-recomputed here independently of the generator (bearing math + manifest lookup)
-so the test checks the mapping, not just the module's own claims.
-"""
-
 import contextlib
 import io
 import json
@@ -50,7 +41,6 @@ def load_json(path):
 
 
 def expected_split():
-    """(placed, gaps) derived from the committed joined data."""
     joined = load_json(JOINED)
     spine = joined["spine"]
     archive = {rec.get("shp_record"): rec.get("coordinates") for rec in joined.get("archive") or []}
@@ -72,7 +62,6 @@ def expected_split():
 
 
 def independent_travel_bearing(line):
-    """Bearing clockwise from north, first->last vertex, plus the +90 preview convention."""
     (lon1, lat1), (lon2, lat2) = line[0], line[-1]
     dx = (lon2 - lon1) * math.cos(math.radians((lat1 + lat2) / 2.0))
     dy = lat2 - lat1
@@ -81,8 +70,6 @@ def independent_travel_bearing(line):
 
 
 def independent_icon_for(bearing, icons):
-    """Nearest manifest icon by angular distance (ties: smaller bearing)."""
-
     def separation(icon):
         delta = abs(float(icon["bearing_degrees"]) - bearing) % 360.0
         return min(delta, 360.0 - delta)
@@ -113,7 +100,6 @@ def parse_placemarks(root):
 
 
 def merged_runs(schedule):
-    """Consecutive equal-rate slots merged, independent of the generator."""
     runs = []
     for slot in schedule:
         rate = float(slot["base_rate"])
@@ -165,7 +151,6 @@ class PreviewMapTests(unittest.TestCase):
         ids = [int(name.split(" \u00b7 ")[0]) for name in (pm["name"] for pm in placemarks)]
         self.assertEqual(ids, sorted(ids), "placemarks are not sorted by gantry id")
         self.assertEqual(ids, [row["gantry_id"] for row in placed])
-        # Gap ids must not appear as placemarks.
         gap_ids = {row["gantry_id"] for row in gaps}
         self.assertFalse(gap_ids & set(ids))
 
@@ -200,7 +185,6 @@ class PreviewMapTests(unittest.TestCase):
         rates = load_json(RATES)["gantries"]
         placemarks = parse_placemarks(ET.parse(KML).getroot())
         by_id = {int(pm["name"].split(" \u00b7 ")[0]): pm for pm in placemarks}
-        # Pick a placed gantry whose schedule actually charges something, computed from the data.
         known = next(
             row
             for row in placed
@@ -229,7 +213,6 @@ class PreviewMapTests(unittest.TestCase):
             if line.startswith("| ") and not line.startswith("| gantry_id") and not line.startswith("|---"):
                 table_ids.append(int(line.split("|")[1].strip()))
         self.assertEqual(table_ids, [row["gantry_id"] for row in gaps])
-        # The stdout report carries the same counts and gap lines.
         self.assertIn(f"placed={len(placed)} gaps={len(gaps)} spine={len(spine)}", stdout)
         self.assertEqual(sum(1 for line in stdout.splitlines() if line.startswith("gap: ")), len(gaps))
         for row in gaps:

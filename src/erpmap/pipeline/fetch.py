@@ -1,16 +1,3 @@
-"""Durable fetch layer for ERP data sources with sha256 pins and a ledger.
-
-Modes: --mode check (health report, caches artefacts), --mode fetch (all
-sources must verify or exit loud), --mode offline (verify cached copies).
-Hash mismatches are loud failures unless --promote is given, which records
-the new hash in data/erp/source-pins.json with a timestamp (explicit only).
-Recoverable failures (network, 5xx, rate limits) retry with backoff and exit 2;
-broken sources (HTML error pages, hash mismatch in fetch mode) exit 3.
-
-    erp-fetch --mode check
-    erp-fetch --mode fetch --promote
-"""
-
 import argparse
 import hashlib
 import json
@@ -36,8 +23,6 @@ def _sha256(data: bytes) -> str:
 
 
 def _kind_of(name: str) -> str:
-    """Artefact kind for a pinned source: the data.gov.sg mirror is geojson,
-    every other pinned source is a zip."""
     return "geojson" if name == "mirror_geojson" else "zip"
 
 
@@ -65,7 +50,6 @@ def _fetch_once(url: str):
 
 
 def _fetch_mirror(url: str):
-    # data.gov.sg datasets download via poll-download -> temporary URL.
     payload = _fetch_once(url)
     info = json.loads(payload)
     if info.get("code") != 0 or not info.get("data", {}).get("url"):
@@ -95,7 +79,7 @@ def fetch_source(name: str, spec: dict):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description="Durable fetch layer for ERP data sources with sha256 pins and a ledger.")
     ap.add_argument("--mode", choices=("check", "fetch", "offline"), default="check")
     ap.add_argument("--promote", action="store_true", help="accept new hashes into the pins file")
     ap.add_argument(

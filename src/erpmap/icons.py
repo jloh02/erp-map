@@ -1,15 +1,3 @@
-"""Generate the 16 directional ERP badge icons used by the gantry prototype.
-
-Each icon is a blue-and-white rounded badge with upright "ERP" text and a
-white arrow pointing along one of 16 compass bearings (22.5 degrees apart,
-0 = north/upstream).
-
-    generate-erp-icons
-
-Writes assets/erp-icons/erp-arrow-<compass>.png plus manifest.json and a
-contact-sheet.png preview. Deterministic; no network access.
-"""
-
 import argparse
 import json
 import math
@@ -20,9 +8,9 @@ from PIL import Image, ImageDraw, ImageFont
 from erpmap.paths import REPO_ROOT
 
 SIZE = 128
-SCALE = 4  # supersample factor for smooth edges
+SCALE = 4
 FONT_PATH = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
-BADGE_BLUE = (25, 103, 210, 255)  # #1967D2
+BADGE_BLUE = (25, 103, 210, 255)
 WHITE = (255, 255, 255, 255)
 
 DIRECTIONS = [
@@ -65,9 +53,7 @@ LABELS = {
 
 
 def arrow_points(bearing_deg, center, scale):
-    """Arrow polygon pointing along the bearing, clockwise from north."""
     theta = math.radians(bearing_deg)
-    # Forward unit vector on screen (y grows downward): north is up.
     forward = (math.sin(theta), -math.cos(theta))
     right = (math.cos(theta), math.sin(theta))
     cx, cy = center
@@ -79,13 +65,13 @@ def arrow_points(bearing_deg, center, scale):
         )
 
     return [
-        along(28, 0),  # tip
-        along(9, 14),  # head base, right
-        along(9, 5),  # shaft shoulder, right
-        along(-24, 5),  # tail, right
-        along(-24, -5),  # tail, left
-        along(9, -5),  # shaft shoulder, left
-        along(9, -14),  # head base, left
+        along(28, 0),
+        along(9, 14),
+        along(9, 5),
+        along(-24, 5),
+        along(-24, -5),
+        along(9, -5),
+        along(9, -14),
     ]
 
 
@@ -94,7 +80,6 @@ def make_icon(bearing_deg):
     image = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
 
-    # Rounded badge with a white border.
     pad, radius, border = 6 * SCALE, 28 * SCALE, 3 * SCALE
     draw.rounded_rectangle(
         (pad, pad, big - pad, big - pad),
@@ -104,23 +89,20 @@ def make_icon(bearing_deg):
         width=border,
     )
 
-    # Upright ERP text in the upper third.
     font = ImageFont.truetype(FONT_PATH, 30 * SCALE)
     draw.text((big // 2, 30 * SCALE), "ERP", font=font, fill=WHITE, anchor="mm")
 
-    # Direction arrow below the text, rotated to the bearing.
     draw.polygon(arrow_points(bearing_deg, (64, 84), 1.0), fill=WHITE)
 
     return image.resize((SIZE, SIZE), Image.LANCZOS)
 
 
-PLATE_BLUE = (43, 87, 154, 255)  # sign blue of the reference gantry plate
+PLATE_BLUE = (43, 87, 154, 255)
 PLATE_W, PLATE_H = 384, 100
 PLATE_FONT = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 
 
 def make_sign_plate():
-    """Wide sign-plate badge: solid blue rectangle, stretched heavy white ERP."""
     scale = SCALE
     w, h = PLATE_W * scale, PLATE_H * scale
     plate = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -141,8 +123,6 @@ def make_sign_plate():
         letter_ends.append(cursor - spacing)
     bbox = glyphs.getbbox()
     if bbox:
-        # White separator bars centred in each inter-letter gap, capped to the
-        # glyph height so they read as sign dividers, not extra strokes.
         bar_w = int(font.size * 0.035)
         bar_top, bar_bottom = bbox[1], bbox[3]
         bar_top = bar_top + (bar_bottom - bar_top) // 10
@@ -154,8 +134,6 @@ def make_sign_plate():
             )
         bbox = glyphs.getbbox()
     if bbox:
-        # Stretch the wordmark to the reference proportions: ~86% of the plate
-        # wide, ~62% tall, centred.
         stretched = glyphs.crop(bbox).resize((int(w * 0.82), int(h * 0.60)), Image.LANCZOS)
         plate.paste(
             stretched,
@@ -181,7 +159,9 @@ def make_contact_sheet(icons):
 
 
 def main(argv=None):
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(
+        description="Generate the 16 directional ERP badge icons used by the gantry prototype."
+    )
     cli.add_argument("--out", default=None, help="output directory (default: assets/erp-icons in the repo)")
     args = cli.parse_args(argv)
 

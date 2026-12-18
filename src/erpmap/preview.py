@@ -1,30 +1,3 @@
-"""Deterministic, offline preview bundle for the example KML.
-
-    python3 -m erpmap.preview [--out DIR] [--kml PATH]
-
-Renders ``examples/directional-gantry.kml`` into a static SVG, copies the
-icon contact sheet, validates the KML structure, and writes a SHA-256
-bundle manifest. Everything is generated with the standard library only:
-no network, no map tiles, no external services, and no timestamps or run
-identifiers anywhere in the generated content. The same commit therefore
-always produces a byte-identical bundle, which CI uploads as the
-per-PR preview artifact (see .github/workflows/ci.yml).
-
-The projection is schematic: longitude and latitude are each scaled
-independently to the canvas minus padding, with north up. The SVG shows
-feature layout, geometry and styling at a glance; it is a readable
-diagram, not a geographically proportioned map.
-
-Bundle contents (fixed names):
-
-- ``directional-gantry.svg`` - static rendering of every KML feature
-- ``kml-validation-report.json`` - feature/geometry inventory, polygon
-  ring closure and styleUrl resolution checks
-- ``contact-sheet.png`` - byte copy of the committed icon contact sheet
-- ``manifest.json`` - fixed file order with the SHA-256 and size of each
-  file (written last; it never hashes itself)
-"""
-
 import argparse
 import contextlib
 import hashlib
@@ -44,8 +17,6 @@ CANVAS_WIDTH = 800
 CANVAS_HEIGHT = 1100
 PADDING = 70
 
-# KML aabbggrr colors are converted to CSS colors; unstyled geometry gets
-# these deterministic defaults.
 DEFAULT_STROKE = "#5f6368"
 DEFAULT_STROKE_WIDTH = 2.0
 DEFAULT_POINT_FILL = "#1967d2"
@@ -56,11 +27,6 @@ SVG_NAME = "directional-gantry.svg"
 REPORT_NAME = "kml-validation-report.json"
 CONTACT_SHEET_NAME = "contact-sheet.png"
 MANIFEST_NAME = "manifest.json"
-
-
-# --------------------------------------------------------------------------
-# KML parsing (namespace-agnostic, matching how the tests read the file)
-# --------------------------------------------------------------------------
 
 
 def _local(tag):
@@ -82,7 +48,6 @@ def _child_text(node, name):
 
 
 def parse_coordinates(text):
-    """Parse KML ``lon,lat[,alt]`` whitespace-separated tuples."""
     points = []
     for token in (text or "").split():
         parts = token.split(",")
@@ -96,7 +61,6 @@ def parse_coordinates(text):
 
 
 def parse_styles(root):
-    """Map ``Style[@id]`` to its line/poly style entries."""
     styles = {}
     for node in root.iter():
         if _local(node.tag) != "Style":
@@ -124,7 +88,6 @@ def parse_styles(root):
 
 
 def parse_placemarks(root):
-    """Collect placemarks in document order with geometry and style refs."""
     placemarks = []
     for node in root.iter():
         if _local(node.tag) != "Placemark":
@@ -168,11 +131,6 @@ def parse_placemarks(root):
 
 
 def kml_color(value):
-    """Convert a KML ``aabbggrr`` color to ``(css_color, opacity)``.
-
-    Six-digit ``rrggbb`` values are tolerated (opaque). Malformed input
-    yields ``(None, None)`` so callers can fall back to defaults.
-    """
     digits = (value or "").strip().lstrip("#")
     try:
         if len(digits) == 6:
@@ -183,11 +141,6 @@ def kml_color(value):
     except ValueError:
         pass
     return None, None
-
-
-# --------------------------------------------------------------------------
-# Validation report
-# --------------------------------------------------------------------------
 
 
 def _repo_relative(path):
@@ -274,13 +227,7 @@ def build_report(kml_rel, styles, placemarks):
     }
 
 
-# --------------------------------------------------------------------------
-# SVG rendering
-# --------------------------------------------------------------------------
-
-
 def _projection(bounds):
-    """Return a lon/lat -> SVG coordinate mapper (north up, schematic)."""
     if bounds is None:
         bounds = {"min_lon": 0.0, "min_lat": 0.0, "max_lon": 0.0, "max_lat": 0.0}
     min_lon = bounds["min_lon"]
@@ -308,7 +255,6 @@ def _centroid(points):
 
 
 def _anchor_for(x, y):
-    """Label placement: right half of the canvas gets end-anchored text."""
     if x > CANVAS_WIDTH / 2:
         return x - 10, y - 8, "end"
     return x + 10, y - 8, "start"
@@ -393,11 +339,6 @@ def render_svg(document_name, document_description, styles, placemarks, bounds, 
     )
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
-
-
-# --------------------------------------------------------------------------
-# Bundle assembly
-# --------------------------------------------------------------------------
 
 
 def build_bundle(out_dir, kml_path):

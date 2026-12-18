@@ -1,38 +1,26 @@
-# OS junk
 .DS_Store
 
-# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
+.ruff_cache/
 .venv/
 venv/
 build/
 dist/
 .pytest_cache/
 
-# Editors
 .vscode/
 .idea/
 
-# Node tooling: package.json pins ESLint for src/erpmap/web/rate.js only.
-# There is no JS build system; node_modules is a dev-tool artifact.
 /node_modules/
 
-# Local pipeline scratch: fetched-artefact cache and validation reports.
-# Regenerable locally; never committed.
 /cache/
 
-# Local-only material: never commit these. They exist only in the
-# maintainer's main checkout (reverse-engineering artifacts, decompiled
-# resources, app/session analysis notes, raw observation data) and must
-# stay out of this public repository.
 /maps-apks/
 /maps-decompiled-code/
 /maps-decompiled-res/
 /maps-decompiled-en-res/
 /notes/
 /ttl-obs/
-# Local helper scripts that must never be published (browser-session tooling,
-# dev scaffolding). All shipped tools live in src/erpmap/.
 /tools/

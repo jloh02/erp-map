@@ -1,15 +1,3 @@
-"""Validate stage: re-run the join in a scratch directory and compare against
-the previous run's report, so semantic drift is caught loudly without ever
-touching the curated crosswalk or the published outputs.
-
-Checks: scratch join succeeds; status counts equal the previous report;
-spine total invariant; no shapefile record attached to two matched gantries;
-curated crosswalk byte-identical before/after; shapefile file hashes equal the
-previous report's provenance. Writes cache/validate-<ts>.md and exits 0/1.
-
-    erp-validate
-"""
-
 import argparse
 import csv
 import hashlib
@@ -55,7 +43,9 @@ def _sf_hashes_from_report(path):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(
+        description="Re-run the join in a scratch directory and compare against the previous run's report."
+    )
     ap.add_argument("--rates", default=os.path.join(REPO, "data/erp/gantry-rates-2026-11-23.json"))
     ap.add_argument(
         "--sf-dir",

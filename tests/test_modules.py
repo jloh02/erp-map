@@ -1,5 +1,3 @@
-"""Smoke tests: every module imports and compiles, data files parse, paths resolve."""
-
 import importlib
 import unittest
 import xml.etree.ElementTree as ET

@@ -1,5 +1,3 @@
-"""The preview bundle is deterministic and reports the example KML faithfully."""
-
 import json
 import re
 import tempfile
@@ -17,12 +15,10 @@ BUNDLE_FILES = {
     "manifest.json",
 }
 
-# Keys whose presence would make the bundle non-deterministic across runs.
 TIMESTAMP_KEY = re.compile(
     r"time|date|stamp|created|updated|modified|generated|run|revision|commit|epoch|build",
     re.IGNORECASE,
 )
-# Values that look like timestamps rather than content.
 TIMESTAMP_VALUE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}|\d{4}T\d{2}")
 
 
@@ -74,8 +70,6 @@ class PreviewBundleTests(unittest.TestCase):
                         f"manifest string {node!r} at {trail} looks like a timestamp",
                     )
                 elif isinstance(node, (int, float)) and not isinstance(node, bool):
-                    # Plausible byte sizes only; epoch-like values are seconds
-                    # since 1970 and far larger than any file here.
                     self.assertLess(node, 10**9, f"manifest number at {trail} looks like an epoch")
 
             scan(manifest, "manifest")
@@ -105,7 +99,6 @@ class PreviewReportTests(unittest.TestCase):
     def test_report_matches_committed_example(self):
         report, _ = self.generate_report()
 
-        # Count placemarks and geometry independently of the generator.
         root = ET.parse(paths.REPO_ROOT / "examples" / "directional-gantry.kml").getroot()
         placemarks = [node for node in root.iter() if local_name(node.tag) == "Placemark"]
         self.assertGreater(len(placemarks), 0, "committed example has no placemarks")
@@ -124,7 +117,6 @@ class PreviewReportTests(unittest.TestCase):
             geometry_counts[geometry] = geometry_counts.get(geometry, 0) + 1
         self.assertEqual(report["geometry_type_counts"], geometry_counts)
 
-        # Every styleUrl reference in the committed KML must resolve.
         defined = {
             node.get("id") for node in root.iter() if local_name(node.tag) == "Style" and node.get("id") is not None
         }
@@ -140,8 +132,6 @@ class PreviewReportTests(unittest.TestCase):
         self.assertEqual(report["style_urls"]["unresolved"], [])
         self.assertEqual(sorted(referenced), report["style_urls"]["referenced"])
 
-        # All polygon rings in the committed KML are closed, and the report
-        # says so.
         self.assertTrue(report["ok"])
         self.assertTrue(report["polygon_ring_closure"])
         for check in report["polygon_ring_closure"]:

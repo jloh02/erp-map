@@ -1,11 +1,3 @@
-"""Synthetic editor fixtures: the mutate protocol version is derived per map, never hardcoded.
-
-Covers notes/research/mymaps-programmatic-write-spike-2026-12-13.md §3.2: the
-mutate envelope's request[2] is the map's protocol version (map.field6.field7 =
-data[0][5][6], default 1 when the path is absent), in both the Python client and
-the browser snippet.
-"""
-
 import json
 import shutil
 import subprocess
@@ -32,7 +24,6 @@ SNIPPET_PATH = Path(__file__).resolve().parents[1] / "src" / "erpmap" / "web" / 
 
 
 def version_slot(value):
-    """The map model's field6 list carrying `value` at index 6 (data[0][5][6])."""
     return [None] * 6 + [value]
 
 
@@ -44,11 +35,6 @@ def attribute(key, value):
 
 
 def editor_html(slot, rate="$1", description="old description"):
-    """Build an editor page whose map model carries `slot` at data[0][5].
-
-    A list with the version at index 6 sets the protocol version; None or a
-    short list leaves the path absent (the wire default applies).
-    """
     marker = [None] * 12
     marker[0] = MARKER_ID
     marker[11] = [attribute(RATE_KEY, rate), attribute(DESCRIPTION_KEY, description)]
@@ -102,8 +88,6 @@ class EncodeFieldWriteTests(unittest.TestCase):
 
 
 class ScriptedClient(MyMapsClient):
-    """Offline client: replays canned editor pages and records the mutate forms."""
-
     def __init__(self, pages):
         super().__init__(load_cookie_jar(None))
         self.pages = list(pages)
@@ -186,8 +170,6 @@ globalThis.fetch = async (url, options) => {
 
 
 class SnippetProtocolVersionTests(unittest.TestCase):
-    """The snippet derives the same value end-to-end; run via node when present."""
-
     def setUp(self):
         self.node = shutil.which("node")
         if self.node is None:
