@@ -1,21 +1,7 @@
-# Local hygiene hooks. Install once per checkout:
-#
-#     .venv/bin/pip install pre-commit
-#     .venv/bin/pre-commit install
-#
-# They then run on every commit; `pre-commit run --all-files` runs them all.
-#
-# ESLint is deliberately NOT a hook here: it needs a Node toolchain
-# (npm ci) that a Python-only checkout will not have. The lint workflow
-# (.github/workflows/lint.yml) runs it on every pull request instead.
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    # Keep in sync with the ruff pin in .github/workflows/lint.yml and the
-    # [tool.ruff] settings in pyproject.toml.
     rev: v0.17.7
     hooks:
-      # Check only, no --fix: failures should be loud and deliberate.
-      # Fix with `.venv/bin/ruff check --fix .` and re-add.
       - id: ruff-check
       - id: ruff-format
 
@@ -23,20 +9,18 @@ repos:
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
-        # data/ holds committed pipeline artefacts and curated inputs: their
-        # bytes are the product of the pipeline (or of curation), and
-        # gantry-rates-2026-11-23.csv is even CRLF by construction (the csv
-        # module's default). Whitespace hooks must never rewrite them;
-        # change those files by regenerating or curating, never by hook.
         exclude: ^data/
       - id: end-of-file-fixer
-        # Same byte-stability rule for data/. docs/erp-join-rules.md is
-        # maintained by hand in its own lane (it is currently missing its
-        # final newline); fix it there rather than rewriting it from here.
         exclude: ^data/|^docs/erp-join-rules\.md$
       - id: check-yaml
       - id: check-json
-      # ~1 MiB guard: keeps large binaries (and anything reverse-engineered
-      # that must never be committed) out of the repository.
       - id: check-added-large-files
         args: [--maxkb=1024]
+
+  - repo: local
+    hooks:
+      - id: no-comments
+        name: ban comments and docstrings
+        language: system
+        entry: python3 scripts/check_no_comments.py
+        pass_filenames: false
