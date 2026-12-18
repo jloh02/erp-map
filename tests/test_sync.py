@@ -38,6 +38,7 @@ from erpmap.sync import (
     build_batches,
     build_parser,
     canary_errors,
+    delete_layers,
     encode_add_feature,
     encode_request,
     encode_style_rule,
@@ -1042,6 +1043,25 @@ class CliTests(unittest.TestCase):
         self.assertTrue(args.retire_base)
         self.assertIsNone(args.layer)
 
+    def test_delete_layer_must_run_alone(self):
+        for extra in (
+            ["--layer", LAYER],
+            ["--from-joined"],
+            ["--retire-base"],
+            ["--from-joined", "--vehicle-class", "car"],
+        ):
+            with self.subTest(extra=extra):
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = main(["--map-id", MID, "--delete-layer", "Test", *extra])
+                self.assertEqual(code, 1)
+                self.assertIn("alone", err.getvalue())
+
+    def test_delete_layer_alone_parses_without_layer(self):
+        parser = build_parser()
+        args = parser.parse_args(["--map-id", MID, "--delete-layer", "Test", "--delete-layer", "Untitled layer"])
+        self.assertEqual(args.delete_layer, ["Test", "Untitled layer"])
+        self.assertIsNone(args.layer)
+
     def test_line_surface_is_gone(self):
         parser = build_parser()
         args = parser.parse_args(["--map-id", MID, "--layer", LAYER, "--from-joined"])
@@ -1313,6 +1333,67 @@ class WriteBackoffTests(unittest.TestCase):
             t.write([1, 2], None, None, {})
         self.assertEqual(t._run.call_count, 1)
         sleep.assert_not_called()
+
+
+class DeleteLayersTests(unittest.TestCase):
+    MID = "map-123"
+
+    def test_resolve_by_name_and_id(self):
+        model = _model([("T1", "Test", 0), ("T2", "Untitled layer", 0), ("M", "ERP · Cars", 0)])
+        transport = _FakeTransport([model])
+        resolved, not_found = delete_layers(transport, self.MID, ["Test", "M"], apply=False)
+        self.assertEqual(resolved, [("Test", "T1"), ("ERP · Cars", "M")])
+        self.assertEqual(not_found, [])
+        self.assertEqual(transport.write_calls, [])
+
+    def test_unknown_target_is_not_found(self):
+        model = _model([("T1", "Test", 0)])
+        transport = _FakeTransport([model])
+        resolved, not_found = delete_layers(transport, self.MID, ["Ghost"], apply=False)
+        self.assertEqual(resolved, [])
+        self.assertEqual(not_found, ["Ghost"])
+
+    def test_plan_writes_nothing(self):
+        model = _model([("T1", "Test", 3)])
+        transport = _FakeTransport([model])
+        resolved, _ = delete_layers(transport, self.MID, ["Test"], apply=False)
+        self.assertEqual(resolved, [("Test", "T1")])
+        self.assertEqual(transport.write_calls, [])
+
+    def test_apply_deletes_with_containment_and_readback(self):
+        initial = _model([("T1", "Test", 3), ("T2", "Untitled layer", 0), ("B", "All ERP gantries x", 55)])
+        after = _model([("T2", "Untitled layer", 0), ("B", "All ERP gantries x", 55)])
+        transport = _FakeTransport([initial, initial, after], acks=[_ok_ack()])
+        resolved, not_found = delete_layers(transport, self.MID, ["Test"], apply=True)
+        self.assertEqual(resolved, [("Test", "T1")])
+        self.assertEqual(not_found, [])
+        self.assertEqual(len(transport.write_calls), 1)
+        wire, prot = transport.write_calls[0]
+        self.assertEqual(wire[30][0][10], ["T1"])
+        self.assertNotIn("T1", prot)
+        self.assertEqual(prot.get("B"), 55)
+        self.assertEqual(prot.get("T2"), 0)
+
+    def test_apply_skips_already_gone_layer(self):
+        initial = _model([("T1", "Test", 0), ("B", "base", 5)])
+        gone = _model([("B", "base", 5)])
+        transport = _FakeTransport([initial, gone, gone], acks=[_ok_ack()])
+        resolved, _ = delete_layers(transport, self.MID, ["Test"], apply=True)
+        self.assertEqual(resolved, [("Test", "T1")])
+        self.assertEqual(transport.write_calls, [])
+
+    def test_apply_readback_failure_raises(self):
+        initial = _model([("T1", "Test", 0), ("B", "base", 5)])
+        transport = _FakeTransport([initial, initial, initial], acks=[_ok_ack()])
+        with self.assertRaises(SyncError):
+            delete_layers(transport, self.MID, ["Test"], apply=True)
+
+    def test_apply_readback_drift_raises(self):
+        initial = _model([("T1", "Test", 0), ("B", "base", 5)])
+        drifted = _model([("B", "base", 9)])
+        transport = _FakeTransport([initial, initial, drifted], acks=[_ok_ack()])
+        with self.assertRaises(SyncError):
+            delete_layers(transport, self.MID, ["Test"], apply=True)
 
 
 if __name__ == "__main__":

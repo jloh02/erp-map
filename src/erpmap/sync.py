@@ -1037,6 +1037,71 @@ def run_retire_base(args, transport: BrowserTransport) -> int:
     return 0
 
 
+def delete_layers(transport: BrowserTransport, map_id: str, targets: list[str], apply: bool) -> tuple[list, list]:
+    model = transport.read_model(None)
+    _require_model(model)
+    resolved = []
+    not_found = []
+    for target in targets:
+        layer_id = find_layer_by_name(model, target)
+        if layer_id is None and target in model.layers:
+            layer_id = target
+        if layer_id is None:
+            not_found.append(target)
+        else:
+            resolved.append((model.layers[layer_id].get("name"), layer_id))
+    if not apply:
+        return resolved, not_found
+    initial = {lid: layer.get("marker_count") for lid, layer in model.layers.items()}
+    deleted_ids = set()
+    for name, layer_id in resolved:
+        current = transport.read_model(None)
+        _require_model(current)
+        if layer_id not in current.layers:
+            deleted_ids.add(layer_id)
+            continue
+        wire = encode_request(map_id, current.proto, [lv_deletelayer(map_id, layer_id)])
+        result = transport.write_layer(wire, _protected_snapshot(current, exclude={layer_id}))
+        ok, detail = parse_mutate_ack(result.get("body", ""))
+        if not ok:
+            raise SyncError(f"deleting layer {name!r} ({layer_id}) failed: {detail}")
+        deleted_ids.add(layer_id)
+    after = transport.read_model(None)
+    _require_model(after)
+    problems = []
+    for name, layer_id in resolved:
+        if layer_id in after.layers:
+            problems.append(f"layer {name!r} ({layer_id}) still present after delete")
+    for lid, count in initial.items():
+        if lid in deleted_ids:
+            continue
+        kept = after.layers.get(lid)
+        if kept is None:
+            problems.append(f"layer {lid} vanished")
+        elif kept.get("marker_count") != count:
+            problems.append(f"layer {lid} marker count drifted {count} -> {kept.get('marker_count')}")
+    if problems:
+        raise SyncError("delete readback failed: " + "; ".join(problems))
+    return resolved, not_found
+
+
+def run_delete_layers(args, transport: BrowserTransport) -> int:
+    resolved, not_found = delete_layers(transport, args.map_id, args.delete_layer, apply=(args.mode == "apply"))
+    for name, layer_id in resolved:
+        action = "deleted" if args.mode == "apply" else "would delete"
+        print(f"  layer {name!r} ({layer_id}): {action}")
+    for target in not_found:
+        print(f"  layer {target!r}: not found on the map (already gone?)", file=sys.stderr)
+    if not resolved:
+        print("nothing to delete")
+        return 0
+    if args.mode != "apply":
+        print("plan: apply will delete the listed layer(s); nothing written")
+        return 0
+    print(f"deleted {len(resolved)} layer(s); readback verified every other layer unchanged")
+    return 0
+
+
 def _protected_counts(model: LiveModel, protect_ids: list[str]) -> dict:
     counts = {}
     for layer_id in protect_ids:
@@ -1469,6 +1534,16 @@ def build_parser() -> argparse.ArgumentParser:
             "per-class layers exist; run alone, without --layer / --from-* / --vehicle-class"
         ),
     )
+    cli.add_argument(
+        "--delete-layer",
+        action="append",
+        default=None,
+        metavar="NAME_OR_ID",
+        help=(
+            "standalone step: delete the layer with this exact name or id; repeatable. Each delete is a "
+            "contained write with readback. Run alone, without --layer / --from-* / --vehicle-class / --retire-base"
+        ),
+    )
     cli.add_argument("--joined", default=str(REPO_ROOT / "data" / "erp" / "gantry-joined-2026-11-23.json"))
     cli.add_argument("--rates", default=str(REPO_ROOT / "data" / "erp" / "gantry-rates-2026-11-23.json"))
     cli.add_argument(
@@ -1495,6 +1570,19 @@ def main(argv=None) -> int:
             file=sys.stderr,
         )
         return 1
+    delete_standalone = bool(args.delete_layer) and not (
+        args.from_joined
+        or args.from_kml
+        or args.retire_base
+        or args.layer is not None
+        or args.vehicle_class is not None
+    )
+    if args.delete_layer and not delete_standalone:
+        print(
+            "--delete-layer runs alone: not with --layer / --from-* / --vehicle-class / --retire-base",
+            file=sys.stderr,
+        )
+        return 1
     if args.layer is not None:
         if not ID_RE.fullmatch(args.layer):
             print(f"invalid layer id: {args.layer!r}", file=sys.stderr)
@@ -1502,7 +1590,7 @@ def main(argv=None) -> int:
         if args.layer in args.protect:
             print("the target layer cannot also be protected", file=sys.stderr)
             return 1
-    elif args.vehicle_class is None and not retire_standalone:
+    elif args.vehicle_class is None and not retire_standalone and not delete_standalone:
         print(
             "--layer is required (or --from-joined --vehicle-class NAME to derive the per-class layer)",
             file=sys.stderr,
@@ -1543,6 +1631,8 @@ def main(argv=None) -> int:
             return run_wire_test(args, transport)
         if retire_standalone:
             return run_retire_base(args, transport)
+        if delete_standalone:
+            return run_delete_layers(args, transport)
 
         if args.from_kml:
             features, skipped_lines = features_from_kml(Path(args.from_kml), args.icon_scale)
