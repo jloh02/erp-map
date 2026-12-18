@@ -1,5 +1,3 @@
-"""My Maps editor client: session handling, editor parsing, planned writes."""
-
 import base64
 import http.cookiejar
 import json
@@ -22,7 +20,6 @@ DESCRIPTION_KEY = "str:" + base64.b64encode(b"description").decode("ascii")
 RATE = re.compile(r"\$(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?")
 SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
 PAGE_DATA = re.compile(r"\b_pageData\s*=\s*(\{.*\})\s*;?\s*$", re.DOTALL)
-# Mutate protocol version used when a map omits its own (spike note §3.2).
 DEFAULT_PROTOCOL_VERSION = 1
 
 
@@ -66,7 +63,6 @@ def parse_editor(html, map_id):
         if metadata[0] != map_id or not isinstance(layers, list) or not isinstance(token, str) or not token:
             raise ValueError
 
-        # §3.2 (notes/research/mymaps-programmatic-write-spike-2026-12-13.md): request[2] = data[0][5][6], default 1.
         try:
             protocol_version = metadata[5][6]
         except (IndexError, TypeError):
@@ -110,7 +106,6 @@ def encode_field_write(map_id, layer_id, marker_id, key, text, protocol_version=
 
     request = [None] * 31
     request[0] = map_id
-    # Per-map protocol version derived by parse_editor, not a constant (spike note §3.2).
     request[2] = protocol_version
     request[30] = [[map_id, None, None, None, [None, [marker], None, layer_id]]]
     return request
@@ -128,7 +123,6 @@ class MyMapsClient:
             data=body,
             headers={
                 "Cache-Control": "no-cache",
-                # The editor endpoint redirects non-browser clients to sign-in.
                 "User-Agent": (
                     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"

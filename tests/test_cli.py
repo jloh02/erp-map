@@ -1,5 +1,3 @@
-"""Every console entry point answers --help without side effects."""
-
 import subprocess
 import sys
 import unittest

@@ -1,31 +1,3 @@
-#!/usr/bin/env python3
-"""erp_pdf_rates.py - parse the LTA 1PCU base ERP rate PDF into per-gantry schedules.
-
-Standard library only, deterministic (byte-identical output for identical input).
-This is the "worker_1" piece of the ERP ingestion pipeline: it turns the LTA
-DataMall static "ERP Rates" dataset (a single PDF) into a machine-readable map of
-base rates keyed by gantry id, ready to be joined onto gantry geometry produced by
-erp_shapefile.py.
-
-Sources (all public LTA / DataMall):
-  * "ERP Rates" static dataset - PCU base-rate table, effective 23 Nov 2026.
-    ZIP  : https://datamall.lta.gov.sg/content/dam/datamall/datasets/Facts_Figures/Traffic_and_Trips/ERP%20Rates.zip
-    PDF  : 1PCU_ERP_Rates_Report.pdf (inside the ZIP)
-  * "ERP Gantry" static dataset - line geometry, quarterly (Sep 2026) - handled by
-    erp_shapefile.py, not this module.
-
-Licensing: use of LTA's datasets on DataMall constitutes acceptance of LTA's Terms
-of Use. The static tables are free for public / third-party use under those terms.
-
-Day-type hardening: the published artefact carries a ``day_rules`` block (Sundays
-and public holidays free, the Saturday suspension with its LTA citation, the
-holiday-eve 13:00 early close) so renderers can state weekend policy without
-inventing zero-rate slots. A populated non-weekday column block - e.g. resumed
-Orchard Saturday charging - hard-fails the parse with
-``UnexpectedDayTypeBlockError`` instead of being silently dropped; see
-``_gate_day_type_blocks``.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -38,9 +10,6 @@ import urllib.request
 import zipfile
 from collections import defaultdict
 
-# --------------------------------------------------------------------------- #
-# Provenance
-# --------------------------------------------------------------------------- #
 DATASET_NAME = "LTA ERP Rates (1PCU base-rate table)"
 ZIP_URL = "https://datamall.lta.gov.sg/content/dam/datamall/datasets/Facts_Figures/Traffic_and_Trips/ERP%20Rates.zip"
 ZIP_SHA256 = "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"
@@ -57,9 +26,6 @@ ATRIBUTION = (
     "from 1 Jan 2027 (ERP 2 / GNSS), so this by-gantry view is time-stamped."
 )
 
-# --------------------------------------------------------------------------- #
-# PDF object model + content-stream interpreter
-# --------------------------------------------------------------------------- #
 _NUM_RE = re.compile(rb"(\d+)\s+\d+\s+R")
 _OBJ_RE = re.compile(rb"(\d+)\s+(\d+)\s+obj\s*(.*?)\s*endobj", re.S)
 _STREAM_RE = re.compile(rb"stream\r?\n(.*)endstream", re.S)
@@ -72,7 +38,6 @@ def _sha256_bytes(data: bytes) -> str:
 
 
 def _nums_before(toks, k, count):
-    """Read up to `count` numeric operands that immediately precede the operator at k."""
     vals, j = [], k - 1
     while j >= 0 and len(vals) < count:
         if toks[j][0] == "num":
@@ -88,12 +53,6 @@ def _arr_text(arr: bytes) -> str:
 
 
 class PDFText:
-    """Extract (page, x, y, text) via a hand-written content-stream interpreter.
-
-    Handles cm / q / Q / BT / Td / TD / Tf / T* / Tm / Tj / TJ. Coordinates are the
-    text-matrix translation (ex, ey), which gives clean, well-clustered positions.
-    """
-
     def __init__(self, data: bytes):
         self.raw = data
         self.objs: dict[int, bytes] = {}
@@ -180,7 +139,6 @@ class PDFText:
         return toks
 
     def extract(self):
-        """Return list of (page_index, x, y, text) using text-matrix coords."""
         out = []
         for pn, n in enumerate(self._pages()):
             page_obj = self.objs.get(n, b"")
@@ -230,18 +188,12 @@ def _zlib_decompress(body: bytes) -> bytes:
     return zlib.decompress(body)
 
 
-# --------------------------------------------------------------------------- #
-# Table reconstruction
-# --------------------------------------------------------------------------- #
 _NUMSET_RE = re.compile(r"^\d{1,2}([,\uff0c\s]*\d{1,2})*$")
 _TIME_RE = re.compile(r"^\d{2}:\d{2} - \d{2}:\d{2}$")
 _RATE_RE = re.compile(r"^\s*\$\s*([\d.]+)")
 _REFER_RE = re.compile(r"^Refer\s+to\s+(\d+)$", re.I)
-# Day-type column-block headers printed above the gantry-number row ("Weekdays",
-# "Saturdays", ...). Full-token match only, so note lines never qualify.
 _DAY_HEADER_RE = re.compile(r"^(weekdays?|saturdays?|sundays?|public\s+holidays?)$", re.I)
 
-# Words to drop from wrapped location-text reconstruction.
 _STOP = {
     "gantry",
     "no",
@@ -266,7 +218,6 @@ _STOP = {
 
 
 def _cluster_rows(points, threshold=6.0):
-    """Points are (x, y, text); rows grouped by y (descending -> rows read top-down)."""
     rows = []
     for x, y, t in sorted(points, key=lambda r: -r[1]):
         if rows and abs(y - rows[-1][0]) <= threshold:
@@ -277,7 +228,6 @@ def _cluster_rows(points, threshold=6.0):
 
 
 def _gantry_row(rows):
-    """The gantry-number row: the row with the most number-set / "Refer to N" tokens."""
     grow, best = None, 0
     for r in rows:
         cnt = sum(1 for _, t in r[1] if _NUMSET_RE.match(t) or _REFER_RE.match(t))
@@ -292,11 +242,6 @@ def _slot_key_min(t):
 
 
 def _slots_from_table(page_pts, table_pages):
-    """Reconstruct one table's columns from the given pages.
-
-    page_pts: {page: [(x, y, text), ...]}.
-    Returns list of column dicts, or None if no table is found.
-    """
     all_pts = []
     for p in table_pages:
         all_pts.extend(page_pts.get(p, []))
@@ -306,7 +251,6 @@ def _slots_from_table(page_pts, table_pages):
     if not time_x:
         return None
 
-    # gantry-number row: row with the most number-set / "Refer to N" header tokens.
     grow = _gantry_row(rows)
     if not grow:
         return None
@@ -315,7 +259,6 @@ def _slots_from_table(page_pts, table_pages):
     if not centers:
         return None
 
-    # slot -> {center_x: rate}
     slot_rates = defaultdict(dict)
     for _, cells in rows:
         time_cells = [c for c in cells if _TIME_RE.match(c[1])]
@@ -355,8 +298,6 @@ def _slots_from_table(page_pts, table_pages):
                 "ref_table": ref,
                 "gantry_numbers": [int(g) for g in number_match.group(0).split(",")] if number_match else None,
                 "schedule": schedule,
-                # printed "$" cells mapped to this column (0.0-filled slots above are
-                # indistinguishable from absent ones; the gate needs the real count)
                 "rate_cells": sum(1 for slot_cells in slot_rates.values() if cx in slot_cells),
             }
         )
@@ -364,7 +305,6 @@ def _slots_from_table(page_pts, table_pages):
 
 
 def _join_pages(table_pages, page_pts):
-    """Merge per-page column parses of one multi-page table by column center + slot."""
     merged = None
     for p in table_pages:
         parsed = _slots_from_table(page_pts, [p])
@@ -393,11 +333,10 @@ def _join_pages(table_pages, page_pts):
 
 
 def _parse_refer_and_factors(page_pts):
-    """Gantry->location from the 'Refer #N' tables and vehicle-type factors (page 4)."""
     rows = _cluster_rows(page_pts.get(4, []))
 
     factors = {}
-    refer = {}  # "Refer #N" -> {gantry(int): location(str)}
+    refer = {}
     current_refer = None
 
     label_factor = {
@@ -452,12 +391,6 @@ def _parse_refer_and_factors(page_pts):
 
 
 def _reconstruct_locations(page_pts, table_pages, centers):
-    """Best-effort: assign the wrapped header-band tokens to the nearest column centre.
-
-    The band is bounded below by the gantry-number row and above by the section
-    header row, which drops the repeated page title (top) and the "Note:" line
-    (bottom) that appear on every page.
-    """
     pts = []
     for p in table_pages:
         pts.extend(page_pts.get(p, []))
@@ -491,28 +424,11 @@ def _reconstruct_locations(page_pts, table_pages, centers):
     return {cx: " ".join(dict.fromkeys(ts)) for cx, ts in locs.items()}
 
 
-# --------------------------------------------------------------------------- #
-# Day-type column blocks: detection, resumption gate, day rules
-# --------------------------------------------------------------------------- #
 class UnexpectedDayTypeBlockError(RuntimeError):
-    """A rates PDF tabulates a day type this parser does not support.
-
-    The parser emits exactly one schedule per gantry, typed "weekdays". A
-    column block under another day-type header (Saturdays today; whatever LTA
-    adds tomorrow) that carries rate cells means the source has started
-    tabulating that day type. Shipping it would silently drop those rates, so
-    the parse hard-fails instead; see ``_gate_day_type_blocks``.
-    """
+    pass
 
 
 def _detect_day_type_headers(page_pts, table_pages):
-    """Day-type header tokens above the gantry-number row, as [(x, day_type), ...].
-
-    The rates PDF prints headers ("Weekdays", "Saturdays", ...) centred over
-    each day-type column block. Rows are read top-down with y increasing
-    upwards, so the header band sits strictly above the gantry-number row;
-    anything at or below it (notes, footers) never qualifies.
-    """
     pts = []
     for p in table_pages:
         pts.extend(page_pts.get(p, []))
@@ -534,21 +450,6 @@ def _detect_day_type_headers(page_pts, table_pages):
 
 
 def _gate_day_type_blocks(table_name, cols, page_pts, table_pages):
-    """Hard-fail when a column block other than Weekdays carries rate cells.
-
-    Detection mirrors how the parser reads bands: the gantry-number row fixes
-    the column centres, the day-type headers above it name each block (each
-    column belongs to the nearest header by x), and the printed "$" cells per
-    column (``rate_cells``) say whether the block is populated. An empty block
-    - the current Saturdays scaffolding - passes; a populated one means LTA has
-    resumed or added a day type, and this parser must learn per-day-type
-    emission before such a revision can ship.
-
-    Backstop: a column repeating an earlier column's gantry set with printed
-    cells fails even when the header band is missing or mislabelled. A repeated
-    block is the PDF's only channel for a second day type, so there is no
-    benign reading of it.
-    """
     headers = _detect_day_type_headers(page_pts, table_pages)
     violations = []
     seen = set()
@@ -560,7 +461,7 @@ def _gate_day_type_blocks(table_name, cols, page_pts, table_pages):
         duplicate = key in seen
         seen.add(key)
         if c["rate_cells"] <= 0:
-            continue  # structural scaffolding (today's empty Saturdays block) is fine
+            continue
         if day != "weekdays":
             violations.append(
                 f"column '{c['header']}' (x={c['center_x']}) under the '{day.capitalize()}' header "
@@ -585,11 +486,6 @@ def _gate_day_type_blocks(table_name, cols, page_pts, table_pages):
 
 
 def _saturdays_block_present(page_pts):
-    """True when the PDF prints a Saturdays column header.
-
-    The gate has already ensured any block it heads carries no rates, so this
-    only distinguishes "structurally present but empty" from "not tabulated".
-    """
     for pages in ([0, 1], [2, 3]):
         if any(day == "saturdays" for _, day in _detect_day_type_headers(page_pts, pages)):
             return True
@@ -597,15 +493,6 @@ def _saturdays_block_present(page_pts):
 
 
 def _build_day_rules(saturdays_block_present):
-    """The day rules the rates table itself never tabulates.
-
-    Sundays / public holidays / the holiday-eve early close are operational
-    policy: the PDF has no channel to carry them, so they are emitted as cited
-    rules for renderers to print - never as synthesised zero-rate slots. The
-    Saturdays rule combines the cited policy (Orchard suspension, LTA assessing
-    resumption) with what this revision's PDF actually shows (an empty
-    Saturdays column block vs no block at all).
-    """
     datamall_desc = (
         "LTA DataMall 'ERP Rates' dataset description: 'FREE on Sundays and public holidays' (checked 2026-12-15)"
     )
@@ -658,9 +545,6 @@ def _build_day_rules(saturdays_block_present):
     }
 
 
-# --------------------------------------------------------------------------- #
-# Top-level build
-# --------------------------------------------------------------------------- #
 def build_rates(pdf_bytes):
     doc = PDFText(pdf_bytes)
     page_pts = defaultdict(list)
@@ -676,9 +560,6 @@ def build_rates(pdf_bytes):
     if cbd_cols is None and exp_cols is None:
         raise RuntimeError("no rate tables reconstructed from PDF")
 
-    # Resumption gate: a populated non-weekday column block (e.g. resumed
-    # Orchard Saturday charging) must fail loudly here, never be dropped by
-    # expand() below. Empty blocks (today's Saturdays scaffolding) pass.
     for table_name, cols, pages in (("CBD", cbd_cols, [0, 1]), ("Expressways", exp_cols, [2, 3])):
         if cols:
             _gate_day_type_blocks(table_name, cols, page_pts, pages)
@@ -688,11 +569,6 @@ def build_rates(pdf_bytes):
         for gno, loc in table.items():
             refer_locations[gno] = loc
 
-    # Location header bands for BOTH tables: columns with explicit gantry numbers
-    # ("47,49", "48", "60,63,66", ...) take their location from the wrapped header
-    # text above them; without this the CBD table's numeric columns shipped their
-    # raw column header as the location ("47,49"). "Refer to N" columns resolve
-    # through the page-4 refer tables instead (refer_locations, above).
     cbd_centers = {c["center_x"]: c["header"] for c in (cbd_cols or [])}
     cbd_loc = _reconstruct_locations(page_pts, [0, 1], list(cbd_centers))
     exp_centers = {c["center_x"]: c["header"] for c in (exp_cols or [])}
@@ -701,7 +577,7 @@ def build_rates(pdf_bytes):
     def expand(cols, table_name, loc_map):
         out = {}
         seen = set()
-        for c in cols:  # cols sorted by center_x: weekday block is always leftmost
+        for c in cols:
             if c["ref_table"] is not None:
                 gnos = sorted(refer.get(f"Refer #{c['ref_table']}", {}).keys())
                 description = c["header"]
@@ -712,12 +588,11 @@ def build_rates(pdf_bytes):
                 continue
             for gno in gnos:
                 if gno in seen:
-                    continue  # leftmost column wins; the gate above has already failed
-                    # on any repeat block carrying rates (empty blocks are scaffolding)
+                    continue
                 seen.add(gno)
                 out[gno] = {
                     "table": table_name,
-                    "day_type": "weekdays",  # the gate guarantees only weekday blocks reach here
+                    "day_type": "weekdays",
                     "location": refer_locations.get(gno, description),
                     "schedule": [dict(s) for s in c["schedule"]],
                 }
@@ -732,7 +607,6 @@ def build_rates(pdf_bytes):
         "pdf_sha256": PDF_SHA256,
         "source_url": ZIP_URL,
         "effective_date": EFFECTIVE_DATE,
-        # the gate above guarantees only weekday blocks survive to here
         "day_types_covered": ["weekdays"],
         "day_rules": _build_day_rules(_saturdays_block_present(page_pts)),
         "public_holidays": "FREE",
@@ -748,9 +622,6 @@ def build_rates(pdf_bytes):
     }
 
 
-# --------------------------------------------------------------------------- #
-# Fetching
-# --------------------------------------------------------------------------- #
 def _download(url, dest):
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": "erp-map-ingestion/1.0"})
@@ -775,11 +646,8 @@ def fetch_pdf(cache_dir):
         return fh.read()
 
 
-# --------------------------------------------------------------------------- #
-# CLI
-# --------------------------------------------------------------------------- #
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description="Parse the LTA 1PCU base ERP rate PDF into per-gantry schedules.")
     ap.add_argument("--pdf", help="path to the 1PCU_ERP_Rates_Report.pdf (skips download)")
     ap.add_argument("--cache-dir", default=os.path.expanduser("~/.cache/erp_rates"))
     ap.add_argument("--out", default=None, help="output .json path (default: stdout)")

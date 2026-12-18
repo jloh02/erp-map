@@ -1,4 +1,3 @@
-// Run this file as a Chrome DevTools snippet on a Google My Maps editor page.
 globalThis.erpMyMaps = (() => {
   const nameKey = "str:bmFtZQ==";
   const rateKey = "str:Y3VycmVudF9yYXRl";
@@ -51,7 +50,6 @@ globalThis.erpMyMaps = (() => {
       throw new Error("The editor returned an unexpected map or data format.");
     }
 
-    // §3.2 (notes/research/mymaps-programmatic-write-spike-2026-12-13.md): request[2] = data[0][5][6], default 1.
     const protocolVersion = metadata?.[5]?.[6] ?? 1;
     if (typeof protocolVersion !== "number" || !Number.isInteger(protocolVersion)) {
       throw new Error("The editor returned an unexpected map or data format.");

@@ -1,19 +1,3 @@
-"""Drive the erpmap.web.rate browser snippet through the signed-in Chrome tab.
-
-Finds the open Google My Maps editor tab for a map id, injects the snippet
-from this package, and runs one phase against it. Requires Chrome's
-View > Developer > "Allow JavaScript from Apple Events" toggle.
-
-Examples:
-
-    python3 -m erpmap.browser inspect --map-id MID
-    python3 -m erpmap.browser change --map-id MID \
-        --layer LAYER --marker MARKER --from '$0' --to '$2'
-
-The change phase writes once and reads the value back; run it again with
-swapped --from/--to to restore. No credentials are read or stored here.
-"""
-
 import argparse
 import json
 import re
@@ -172,7 +156,9 @@ def run_phase(tab_id, map_id, method, parameters=None):
 
 
 def main():
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(
+        description="Drive the erpmap.web.rate browser snippet through the signed-in Chrome tab."
+    )
     phases = cli.add_subparsers(dest="phase", required=True)
     inspect = phases.add_parser("inspect", help="list layers, markers and current rates")
     inspect.add_argument("--map-id", required=True, type=my_maps_id)

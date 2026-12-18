@@ -1,19 +1,3 @@
-"""Propose crosswalk placements for seeded gantries using OSM corroboration.
-
-Deterministic curation aid: pairs each shapefile gantry line with a nearby
-OpenStreetMap toll_gantry node (independent source, ODbL), then ranks the
-corroborated lines against hand-checked geographic anchors for each rates
-gantry id. Proposals only: nothing is written to the crosswalk here; a human
-approves proposals and fills data/erp/crosswalk.csv (evidence, reviewed_on),
-then erp-join consumes it.
-
-    erp-curate --sf-dir /tmp/erp-recon/sf/ERPGantry_Sep2026
-
-Writes data/erp/curation-proposals.csv and prints the top candidates per
-gantry. OSM nodes are fetched once and cached under /tmp for re-runs; the
-cache path and fetch time are recorded in the proposal output.
-"""
-
 import argparse
 import csv
 import json
@@ -56,7 +40,7 @@ def load_osm_nodes():
                 with urllib.request.urlopen(req, timeout=90) as resp:
                     payload = json.loads(resp.read())
                 break
-            except Exception as error:  # transient overpass failures; mirrors differ
+            except Exception as error:
                 last_error = error
                 time.sleep(5)
         if payload is not None:
@@ -80,7 +64,9 @@ def midpoint(line):
 
 
 def main():
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(
+        description="Propose crosswalk placements for seeded gantries using OSM corroboration."
+    )
     cli.add_argument("--sf-dir", default="/tmp/erp-recon/sf/ERPGantry_Sep2026")
     cli.add_argument("--rates", default=os.path.join(REPO, "data/erp/gantry-rates-2026-11-23.json"))
     cli.add_argument("--anchors", default=os.path.join(REPO, "data/erp/curation-anchors.csv"))
@@ -92,9 +78,6 @@ def main():
     nodes, fetched_at = load_osm_nodes()
     print(f"shapefile records: {len(records)}  osm nodes: {len(nodes)} (fetched {fetched_at})")
 
-    # Collision guard: shapefile records already attached to ANY matched spine
-    # gantry (auto or curated crosswalk) belong to that gantry; curated
-    # proposals must not reuse them. Only TYP_CD=P records are ERP gantries.
     auto_recs = set()
     if os.path.exists(args.joined):
         with open(args.joined, newline="", encoding="utf-8") as fh:

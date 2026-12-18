@@ -1,35 +1,3 @@
-#!/usr/bin/env python3
-"""erp_join.py - join ERP rates gantry ids onto gantry line geometry.
-
-Rates are the SPINE (a left join). Every one of the 78 rates gantry ids gets
-either a geometry attachment (``matched``) or an explicit ``unplaced`` report
-row. Geometry lines with no spine match are ``archive`` (historical /
-decommissioned, not published as presence). Unmatched rows are reported, never
-guessed.
-
-Match rules (deterministic, in order - see docs/erp-join-rules.md):
-
-  1. Spine -> mirror by ``GNTRY_NUM`` equality. Duplicate numbers across mirror
-     features mark the id ``ambiguous`` and send it to the crosswalk.
-  2. Mirror -> shapefile by proximity: nearest shapefile line by endpoint-to-
-     segment distance in WGS84 (SVY21 lines transformed with the ``.prj``
-     inverse transverse mercator). Threshold 40 m; ties within 1 m mark the row
-     ``ambiguous``.
-  3. Uncovered spine ids (mirror has no such number) go straight to the
-     crosswalk seed.
-  4. Committed crosswalk rows are re-validated every run against the current
-     geometry: the stored distance is recomputed and a drift over 40 m flags the
-     row ``stale`` (treated as unplaced until re-reviewed). A row that survives
-     re-validation attaches its record's geometry to the spine row, exactly as
-     an auto match does.
-
-Standard library only. Deterministic: same pinned inputs + same committed
-crosswalk -> byte-identical outputs.
-
-Public-safe: no map ids, device serials, account emails or credentials. No live
-My Maps map, Pixel or browser session is touched.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -44,9 +12,6 @@ import urllib.request
 import zipfile
 from collections import defaultdict
 
-# --------------------------------------------------------------------------- #
-# Pins / provenance
-# --------------------------------------------------------------------------- #
 RATES_JSON_SHA256 = "0f4699bdab5ea87eb8627bb780078f3f9c434e9832cfc2c21c2c9708d725a391"
 RATES_ZIP_SHA256 = "e1fdf3428f2f05aeb8b47b781d8376c273b0d0c235330a89500be83e6be67b2d"
 RATES_PDF_SHA256 = "a7b8bb19b5d272e0554a9eb88097742a66bd3390ba46421a1bff10ff65497312"
@@ -66,24 +31,18 @@ ATIBUTION = (
     "gantries on 1 Jan 2027 (ERP 2 / GNSS)."
 )
 
-# Crosswalk column order (committed file: data/erp/crosswalk.csv).
 CROSSWALK_COLUMNS = ["gantry_id", "shp_record", "distance_m", "evidence", "reviewed_on"]
 
-# Match outcomes.
 MATCHED = "matched"
 CROSSWALKED = "crosswalked"
 AMBIGUOUS = "ambiguous"
 UNPLACED = "unplaced"
 ARCHIVE = "archive"
 
-# Rule constants.
 MATCH_THRESHOLD_M = 40.0
 TIE_WINDOW_M = 1.0
 
 
-# --------------------------------------------------------------------------- #
-# Hashing
-# --------------------------------------------------------------------------- #
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -101,11 +60,6 @@ def _hash_of_files(paths) -> dict:
 
 
 def _geometry_hash(path_pairs) -> str:
-    """Stable hash over the shapefile geometry: records in order.
-
-    Used by the crosswalk drift re-validation (rule 4): if the geometry bytes
-    change the hash changes, and stored distances are recomputed anyway.
-    """
     h = hashlib.sha256()
     for _recno, wgs in path_pairs:
         for lon, lat in wgs:
@@ -114,9 +68,6 @@ def _geometry_hash(path_pairs) -> str:
     return h.hexdigest()
 
 
-# --------------------------------------------------------------------------- #
-# Fetching (network is optional; local pins are verified against sha256)
-# --------------------------------------------------------------------------- #
 def _download(url: str, dest: str, expected_sha256: str | None = None) -> bytes:
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": "erp-map-ingestion/1.0"})
@@ -138,19 +89,6 @@ def _extract_zip(zip_path: str, out_dir: str, members=None) -> list[str]:
     return names
 
 
-# --------------------------------------------------------------------------- #
-# SVY21 <-> WGS84 inverse transverse mercator (Gantry.prj parameters)
-#
-# PROJCS["SVY21",GEOGCS["GCS_WGS_1984", ...],
-#   PROJECTION["Transverse_Mercator"],
-#   PARAMETER["False_Easting",28001.642],PARAMETER["False_Northing",38744.572],
-#   PARAMETER["Central_Meridian",103.8333333333333],PARAMETER["Scale_Factor",1.0],
-#   PARAMETER["Latitude_Of_Origin",1.366666666666667]]
-#
-# The forward and inverse are an exact inverse pair (Snyder 6-1/6-2 forward and
-# 6-10/6-11 inverse), so round-trips are sub-millimetre. The inverse recovers
-# the geographic latitude (radians) then longitude (radians).
-# --------------------------------------------------------------------------- #
 _GA = 6378137.0
 _GF = 1.0 / 298.257223563
 _GB = _GA * (1.0 - _GF)
@@ -161,7 +99,6 @@ _G_K0 = 1.0
 _G_FE = 28001.642
 _G_FN = 38744.572
 
-# Meridian-arc coefficients (geographic latitude, from equator).
 _AA = 1 - _G_E2 / 4 - 3 * _G_E2**2 / 64 - 5 * _G_E2**3 / 256
 _BB = 3 * _G_E2 / 8 + 3 * _G_E2**2 / 32 + 215 * _G_E2**3 / 3072
 _CC = 15 * _G_E2**2 / 256 + 15 * _G_E2**3 / 1024
@@ -169,7 +106,6 @@ _DD = 35 * _G_E2**3 / 3072
 
 
 def _meridian_arc(phi: float) -> float:
-    """Arc length along the meridian from the equator to geographic ``phi``."""
     return _GA * (_AA * phi - _BB * math.sin(2 * phi) + _CC * math.sin(4 * phi) - _DD * math.sin(6 * phi))
 
 
@@ -178,14 +114,12 @@ def _reduced_latitude(phi: float) -> float:
 
 
 def _aux_radii(phi: float):
-    """Prime-vertical (nu) and meridian (rho) radii of curvature, and tan(phi)."""
     sp = math.sin(phi)
     d = 1 - _G_E2 * sp * sp
     return _GA / math.sqrt(d), _GA * (1 - _G_E2) / d**1.5, math.tan(phi)
 
 
 def _svy21_forward(phi: float, lam: float):
-    """wgs84 (radians) -> SVY21 plane metres. Exact inverse of _svy21_inverse."""
     dl = lam - _G_LON0
     c = math.cos(dl)
     u = _reduced_latitude(phi)
@@ -198,8 +132,6 @@ def _svy21_forward(phi: float, lam: float):
         + (1 / 840 - eta**2 / 60) * (15 - 86 * eta**2 + 63 * eta**4) * xi**7
     )
     e = _G_FE + _GA * _G_K0 * xser
-    # Northing = meridian arc of phi1, where phi1 = phi + (Snyder 6-10 latitude
-    # correction) so this is the exact inverse of _svy21_inverse.
     nu, rho, tan_p = _aux_radii(phi)
     xi_c = (e - _G_FE) / nu
     corr = (nu * tan_p / (2 * rho)) * (
@@ -212,7 +144,6 @@ def _svy21_forward(phi: float, lam: float):
 
 
 def _svy21_inverse(e: float, n: float):
-    """SVY21 plane metres -> (latitude_radians, longitude_radians)."""
     x = (e - _G_FE) / _G_K0
     y = (n - _G_FN) / _G_K0
     target = _meridian_arc(_G_LAT0) + y
@@ -244,14 +175,10 @@ def _svy21_inverse(e: float, n: float):
 
 
 def _to_wgs84(x: float, y: float):
-    """SVY21 plane metres -> (lon_deg, lat_deg)."""
     phi, lam = _svy21_inverse(x, y)
     return math.degrees(lam), math.degrees(phi)
 
 
-# --------------------------------------------------------------------------- #
-# Distance (WGS84), endpoint-to-segment both directions, local plane
-# --------------------------------------------------------------------------- #
 _WGS84_A = 6378137.0
 
 
@@ -271,12 +198,6 @@ def _point_seg_dist(px: float, py: float, ax: float, ay: float, bx: float, by: f
 
 
 def _line_line_distance(poly_a, poly_b, lon0: float, lat0: float) -> float:
-    """Endpoint-to-segment distance (both directions) between two WGS84 polylines.
-
-    ``poly_a`` / ``poly_b`` are lists of (lon, lat). A local equirectangular
-    plane centred on the first endpoint of ``poly_a`` is used for the 2-D point
-    / segment distances; at these scales the error is well under a micrometre.
-    """
     origin = (lon0, lat0)
     a = [_local_xy(*p, *origin) for p in poly_a]
     b = [_local_xy(*p, *origin) for p in poly_b]
@@ -290,14 +211,7 @@ def _line_line_distance(poly_a, poly_b, lon0: float, lat0: float) -> float:
     return best
 
 
-# --------------------------------------------------------------------------- #
-# Shapefile parser (.shp/.shx big-endian record headers, .shp body little-endian)
-# --------------------------------------------------------------------------- #
 def _parse_shapefile(dir_path: str):
-    """Return (records, prj_text).
-
-    records: list of (recno:int, wgs84:[[lon,lat],...], dbf:dict) in file order.
-    """
     shp_path = os.path.join(dir_path, "Gantry.shp")
     dbf_path = os.path.join(dir_path, "Gantry.dbf")
     prj_path = os.path.join(dir_path, "Gantry.prj")
@@ -308,7 +222,6 @@ def _parse_shapefile(dir_path: str):
     with open(prj_path, encoding="ascii", errors="replace") as fh:
         prj_text = fh.read().strip()
 
-    # DBF field descriptors: version(1) date(3) numrec(4 LE) hdrlen(2 LE) recsize(2 LE)
     hdrlen = struct.unpack("<H", dbf[8:10])[0]
     recsize = struct.unpack("<H", dbf[10:12])[0]
     fields = []
@@ -324,9 +237,6 @@ def _parse_shapefile(dir_path: str):
         fields.append((name, width))
         i += 32
 
-    # .shp records: big-endian header (recnum, content-length in 16-bit words),
-    # then a little-endian shape body (type int, bbox doubles, numParts,
-    # numPoints, parts ints, point doubles).
     records = []
     off = 100
     while off + 8 <= len(shp):
@@ -346,8 +256,6 @@ def _parse_shapefile(dir_path: str):
             pt_off += 16
         dbf_row = {}
         pos = 1
-        # DBF rows are fixed-size and follow the shapefile record order:
-        # row index = recno - 1, each row recsize bytes, first byte deletion flag.
         row_start = hdrlen + (recno - 1) * recsize
         for name, width in fields:
             dbf_row[name] = dbf[row_start + pos : row_start + pos + width].decode("latin1")
@@ -358,14 +266,10 @@ def _parse_shapefile(dir_path: str):
     return records, prj_text
 
 
-# --------------------------------------------------------------------------- #
-# Mirror (data.gov.sg LTA Gantry GEOJSON) HTML-table Description parser
-# --------------------------------------------------------------------------- #
 _MIRROR_TH_RE = re.compile(r"<th>([A-Z_]+)</th>\s*<td>([^<]*)</td>")
 
 
 def _load_mirror(path: str):
-    """Return (features, number->[[lon,lat],...])."""
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     features = data.get("features", [])
@@ -383,9 +287,6 @@ def _load_mirror(path: str):
     return features, by_num
 
 
-# --------------------------------------------------------------------------- #
-# Rates spine
-# --------------------------------------------------------------------------- #
 def _load_rates(path: str):
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
@@ -397,12 +298,7 @@ def _is_charging(gtry: dict) -> bool:
     return any(round(float(s["base_rate"]), 4) != 0.0 for s in gtry["schedule"])
 
 
-# --------------------------------------------------------------------------- #
-# Crosswalk (committed, curated inputs)
-# --------------------------------------------------------------------------- #
 def _read_crosswalk(path: str):
-    """gantry_id (int) -> {shp_record:int|None, distance_m:float|None,
-    evidence:str, reviewed_on:str}. Existing rows are inputs; never invented."""
     rows = {}
     if not os.path.exists(path):
         return rows
@@ -437,57 +333,43 @@ def _write_crosswalk(path: str, rows: dict):
             )
 
 
-# --------------------------------------------------------------------------- #
-# Join engine
-# --------------------------------------------------------------------------- #
 class Joiner:
     def __init__(self, rates_data, rates_by_id, mirror_by_num, records, crosswalk, crosswalk_path):
         self.rates_data = rates_data
         self.rates_by_id = rates_by_id
         self.mirror_by_num = mirror_by_num
-        self.records = records  # list of (recno, wgs, dbf_row)
+        self.records = records
         self._shp_by_no = {recno: wgs for recno, wgs, _ in records}
         self.crosswalk = crosswalk
         self.crosswalk_path = crosswalk_path
 
-    # -- geometry lookup ---------------------------------------------------
     def _shp_distance(self, mirror_line, shp_no):
-        """endpoint-to-segment distance (WGS84) between a mirror line and a shapefile record."""
         line = self._shp_by_no.get(shp_no)
         if line is None:
             return None
         return _line_line_distance(mirror_line, line, mirror_line[0][0], mirror_line[0][1])
 
     def _mirror_line(self, gid):
-        """The single mirror line for a gantry id, or None.
-
-        ``mirror_by_num[gid]`` is a list of lines (one per mirror feature whose
-        GNTRY_NUM equals the id); callers that reach rule 2 use element 0.
-        """
         lines = self.mirror_by_num.get(str(gid))
         return lines[0] if lines else None
 
     def _all_shp_distances(self, mirror_line):
         return [(self._shp_distance(mirror_line, recno), recno) for recno in self._shp_by_no]
 
-    # -- core join ---------------------------------------------------------
     def run(self):
         crosswalk = self.crosswalk
         spine_rows = []
-        ambiguous = []  # (gid, reason, [(lon,lat),...])
+        ambiguous = []
         matched_samples = []
         archive = []
         statuses = defaultdict(int)
 
-        # Candidates that must live in the crosswalk: uncovered (rule 3) and
-        # rule-2 ambiguous (ties). rule-1 duplicate numbers are ambiguous too.
         crosswalk_ids = set()
 
         for gid in sorted(self.rates_by_id):
             gtry = self.rates_by_id[gid]
             location = gtry.get("location", "")
 
-            # (4) committed crosswalk precedence: a curated, non-stale row wins.
             cw = crosswalk.get(gid)
             if cw and cw["shp_record"] is not None:
                 mirror_line = self._mirror_line(gid)
@@ -500,7 +382,7 @@ class Joiner:
                         or abs(recomputed - stored) > MATCH_THRESHOLD_M
                     )
                 else:
-                    stale = False  # no mirror/distance reference; cannot drift-check
+                    stale = False
                 if stale:
                     statuses[UNPLACED] += 1
                     spine_rows.append(
@@ -510,9 +392,6 @@ class Joiner:
                     )
                     continue
                 statuses[MATCHED] += 1
-                # The attached record's coordinates go onto the spine row exactly
-                # as an auto match gets them: the archive excludes spine-attached
-                # records, so this row is the only published copy of the geometry.
                 geometry = self._shp_by_no.get(cw["shp_record"])
                 row = self._row(gid, location, MATCHED, "crosswalk", recomputed, cw["shp_record"], geometry)
                 spine_rows.append(row)
@@ -520,17 +399,14 @@ class Joiner:
                     matched_samples.append(row)
                 continue
 
-            # (1) Spine -> mirror by number.
             mirror_line = self.mirror_by_num.get(str(gid))
             n = 0 if mirror_line is None else len(mirror_line)
             if n == 0:
-                # (3) uncovered -> crosswalk seed.
                 statuses[CROSSWALKED] += 1
                 crosswalk_ids.add(gid)
                 spine_rows.append(self._row(gid, location, CROSSWALKED, "mirror:none", None, None, None))
                 continue
             if n > 1:
-                # rule 1 duplicate numbers across mirror features.
                 statuses[AMBIGUOUS] += 1
                 for ml in mirror_line:
                     ambiguous.append((gid, "rule1:duplicate-number", ml[0]))
@@ -538,7 +414,6 @@ class Joiner:
                 spine_rows.append(self._row(gid, location, AMBIGUOUS, "mirror:duplicate", None, None, mirror_line[0]))
                 continue
 
-            # (2) Mirror -> shapefile by proximity.
             distances = self._all_shp_distances(mirror_line[0])
             dist = min(d for d, _ in distances)
             best_no = min((d, recno) for d, recno in distances)[1]
@@ -548,7 +423,6 @@ class Joiner:
                 spine_rows.append(self._row(gid, location, UNPLACED, "mirror", dist, None, None))
                 continue
             if len(within) > 1:
-                # tie within 1 m of the nearest -> ambiguous.
                 statuses[AMBIGUOUS] += 1
                 ambiguous.append((gid, f"rule2:tie-within-{TIE_WINDOW_M:g}m", mirror_line[0]))
                 crosswalk_ids.add(gid)
@@ -560,13 +434,10 @@ class Joiner:
             spine_rows.append(row)
             matched_samples.append(row)
 
-        # (4) seed the crosswalk: uncovered + ambiguous candidates not already
-        # curated. Rows already present are inputs and are preserved.
         for gid in sorted(crosswalk_ids):
             if gid not in crosswalk:
                 crosswalk[gid] = {"shp_record": None, "distance_m": None, "evidence": "", "reviewed_on": ""}
 
-        # Archive: shapefile records attached to no matched spine.
         attached = {
             row["shp_record"] for row in spine_rows if row["status"] == MATCHED and row["shp_record"] is not None
         }
@@ -611,9 +482,6 @@ class Joiner:
         }
 
 
-# --------------------------------------------------------------------------- #
-# Output writers
-# --------------------------------------------------------------------------- #
 def _write_json(path: str, obj) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     text = json.dumps(obj, indent=2, ensure_ascii=False, sort_keys=True)
@@ -745,11 +613,8 @@ def _report_md(join, provenance, counts, seed_ids, mirror_stats) -> str:
     return "\n".join(L)
 
 
-# --------------------------------------------------------------------------- #
-# main
-# --------------------------------------------------------------------------- #
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description="Join ERP rates gantry ids onto gantry line geometry.")
     ap.add_argument("--rates", default="data/erp/gantry-rates-2026-11-23.json", help="rates JSON (spine)")
     ap.add_argument("--sf-dir", default="/tmp/erp-recon/sf/ERPGantry_Sep2026", help="extracted shapefile dir")
     ap.add_argument("--sf-zip", default=None, help="shapefile ZIP (extract + hash + verify pin)")
@@ -765,7 +630,6 @@ def main(argv=None):
     )
     args = ap.parse_args(argv)
 
-    # ---- gather + hash artefacts -----------------------------------------
     rates_path = args.rates
     with open(rates_path, "rb") as fh:
         rates_bytes = fh.read()
@@ -773,35 +637,29 @@ def main(argv=None):
         raise SystemExit(f"fatal: rates json sha256 mismatch for {rates_path}")
     rates_data, rates_by_id = _load_rates(rates_path)
 
-    # shapefile: --sf-zip extracts+hashes+verifies; else use the verified local dir.
     if args.fetch and args.sf_zip:
         zip_path = os.path.join(args.cache_dir, "ERP_Gantry.zip")
         _download(SHAPEFILE_ZIP_URL, zip_path, SHAPEFILE_ZIP_SHA256)
         _extract_zip(zip_path, args.sf_dir)
     sf_files = [os.path.join(args.sf_dir, n) for n in ("Gantry.shp", "Gantry.shx", "Gantry.dbf", "Gantry.prj")]
-    _ = [_sha256_file(p) for p in sf_files]  # touch + hash every shapefile artefact
+    _ = [_sha256_file(p) for p in sf_files]
     records, prj_text = _parse_shapefile(args.sf_dir)
 
-    # mirror: --mirror-zip extracts+hashes; else use the verified local copy.
     mirror_path = args.mirror
     if args.fetch and args.mirror_zip:
         zip_path = os.path.join(args.cache_dir, "LTAGantryGEOJSON.zip")
-        _download(None, zip_path)  # no sha256 pin published for the mirror zip
+        _download(None, zip_path)
         _extract_zip(zip_path, args.cache_dir, ["LTAGantryGEOJSON.geojson"])
         mirror_path = os.path.join(args.cache_dir, "LTAGantryGEOJSON.geojson")
     mirror_features, mirror_by_num = _load_mirror(mirror_path)
 
-    # crosswalk (inputs)
     crosswalk = _read_crosswalk(args.crosswalk)
 
-    # ---- join -------------------------------------------------------------
     joiner = Joiner(rates_data, rates_by_id, mirror_by_num, records, crosswalk, args.crosswalk)
     result = joiner.run()
 
-    # re-seed crosswalk from seeds computed in run(); write it back (inputs + seeds)
     _write_crosswalk(args.crosswalk, joiner.crosswalk)
 
-    # ---- provenance -------------------------------------------------------
     sf_files = [os.path.join(args.sf_dir, n) for n in ("Gantry.shp", "Gantry.shx", "Gantry.dbf", "Gantry.prj")]
     file_hashes = _hash_of_files(sf_files)
     geom_hash = _geometry_hash([(recno, wgs) for recno, wgs, _ in records])
@@ -829,7 +687,6 @@ def main(argv=None):
     seed_ids = sorted(set(joiner.crosswalk))
     report = _report_md(result, provenance, counts, seed_ids, mirror_stats)
 
-    # ---- outputs ----------------------------------------------------------
     metadata = {
         "attribution": ATIBUTION,
         "dataset": "LTA ERP Rates (1PCU base-rate table)",

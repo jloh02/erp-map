@@ -9,5 +9,8 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "eslint": "10.17.0"
+  },
+  "dependencies": {
+    "@ast-grep/cli": "0.51.4"
   }
 }
