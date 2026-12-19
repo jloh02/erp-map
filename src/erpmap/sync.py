@@ -1231,6 +1231,8 @@ class BrowserTransport:
             _require_model(after)
         except SyncError:
             return None
+        if target_layer is not None and after.target(target_layer) is None:
+            return None
         for layer_id, count in expect_protected.items():
             layer = after.layers.get(layer_id)
             if layer is None or layer.get("marker_count") != count:

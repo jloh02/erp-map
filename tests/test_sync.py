@@ -1843,6 +1843,30 @@ class WriteBackoffTests(unittest.TestCase):
         self.assertNotIn("reconciled", result)
         self.assertEqual(len(seen), 3)
 
+    def test_reconcile_vanished_target_is_indeterminate(self):
+        t = self._transport()
+        model_without_target = {
+            "httpStatus": 200,
+            "tokenPresent": True,
+            "mapIdOk": True,
+            "proto": 2,
+            "errors": [],
+            "layers": [{"id": "KEEP", "name": "k", "marker_count": 4}],
+        }
+        feature = Feature(id="f1", name="N", description="D", point=(103.85, 1.3))
+        add_pred = _batch_landed(Batch("add", [feature]), "L", set())
+        t._run = mock.Mock(side_effect=[{"aborted": None, "httpStatus": 429}, model_without_target])
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t.write([1, 2], "L", 0, {"KEEP": 4}, landed=add_pred)
+        self.assertEqual(t._run.call_count, 2)
+
+        t2 = self._transport()
+        delete_pred = _batch_landed(Batch("delete", ["f1"]), "L", {"f1"})
+        t2._run = mock.Mock(side_effect=[{"aborted": None, "httpStatus": 429}, model_without_target])
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t2.write([1, 2], "L", 0, {"KEEP": 4}, landed=delete_pred)
+        self.assertEqual(t2._run.call_count, 2)
+
     def test_write_fills_attr_pins(self):
         t = self._transport()
         seen = []
