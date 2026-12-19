@@ -18,6 +18,10 @@ RATE = re.compile(r"\$(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?")
 
 
 def run_browser_command(args):
+    if args.command == "create-map":
+        return invoke_browser_tool("create-map")
+    if args.command == "trash-map":
+        return invoke_browser_tool("trash-map", args.map_id)
     result = invoke_browser_tool("inspect", args.map_id)
     layers = result["layers"]
     if args.command == "inspect":
@@ -74,18 +78,24 @@ def run_browser_command(args):
     }
 
 
-def invoke_browser_tool(phase, map_id, *options):
+def invoke_browser_tool(phase, map_id=None, *options):
+    command = [sys.executable, "-m", "erpmap.browser", phase]
+    if map_id is not None:
+        command += ["--map-id", map_id]
+    command += list(options)
     try:
         completed = subprocess.run(
-            [sys.executable, "-m", "erpmap.browser", phase, "--map-id", map_id, *options],
-            capture_output=True,
+            command,
+            stdout=subprocess.PIPE,
             text=True,
-            timeout=120,
+            timeout=240,
         )
     except subprocess.TimeoutExpired:
-        raise MyMapsError("The Chrome command timed out. Inspect the map before retrying any write.") from None
+        raise MyMapsError(
+            "The Chrome command timed out. Inspect the map or dashboard before retrying any write."
+        ) from None
     if completed.returncode != 0:
-        raise MyMapsError(completed.stderr.strip() or "The Chrome command failed.")
+        raise MyMapsError("The Chrome command failed. See the message above for the reason.")
     try:
         return json.loads(completed.stdout)
     except json.JSONDecodeError:
@@ -127,12 +137,17 @@ def main():
     field.add_argument("--marker", required=True, type=identifier)
     field.add_argument("--text", required=True, help="replacement description text, newlines allowed")
     field.add_argument("--apply", action="store_true", help="save and verify the change; otherwise perform a dry run")
+    commands.add_parser("create-map", help="create a new empty map in the dashboard and print its ID and URL")
+    trash = commands.add_parser("trash-map", help="trash one map by ID; a human clicks its menu, the tool verifies")
+    trash.add_argument("map_id", type=identifier)
     args = cli.parse_args()
 
     try:
         if args.browser:
             result = run_browser_command(args)
         else:
+            if args.command in ("create-map", "trash-map"):
+                raise MyMapsError("Map creation and trashing require a signed-in browser session. Supply --browser.")
             if args.command in ("set-rate", "set-field") and args.apply and args.cookies is None:
                 raise MyMapsError("An editor session is required for writes. Supply --browser or --cookies.")
             client = MyMapsClient(load_cookie_jar(args.cookies))

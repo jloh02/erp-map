@@ -39,7 +39,7 @@ class HelpTests(unittest.TestCase):
                 self.assertIn("usage", result.stdout.lower())
 
     def test_mymaps_subcommands_print_help(self):
-        for command in ("inspect", "set-rate", "set-field"):
+        for command in ("inspect", "set-rate", "set-field", "create-map", "trash-map"):
             with self.subTest(command=command):
                 result = subprocess.run(
                     command_for("erpmap", ["-m", "erpmap"]) + [command, "--help"],
@@ -51,7 +51,7 @@ class HelpTests(unittest.TestCase):
                 self.assertIn("usage", result.stdout.lower())
 
     def test_browser_phases_print_help(self):
-        for phase in ("inspect", "change", "field"):
+        for phase in ("inspect", "change", "field", "create-map", "trash-map"):
             with self.subTest(phase=phase):
                 result = subprocess.run(
                     command_for(None, ["-m", "erpmap.browser"]) + [phase, "--help"],
@@ -61,6 +61,21 @@ class HelpTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("usage", result.stdout.lower())
+
+
+class SessionGuardTests(unittest.TestCase):
+    def test_browser_only_commands_refuse_without_browser(self):
+        mid = "1AbCdEf0123456789AbCdEf0123456789"
+        for command, args in (("create-map", []), ("trash-map", [mid])):
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    command_for("erpmap", ["-m", "erpmap"]) + [command] + args,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("Supply --browser", result.stderr)
 
 
 if __name__ == "__main__":
