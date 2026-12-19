@@ -19,9 +19,11 @@ RATE = re.compile(r"\$(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?")
 
 def run_browser_command(args):
     if args.command == "create-map":
-        return invoke_browser_tool("create-map")
+        opts = ["--wait-seconds", str(args.wait_seconds)] if args.wait_seconds is not None else []
+        return invoke_browser_tool("create-map", *opts)
     if args.command == "trash-map":
-        return invoke_browser_tool("trash-map", args.map_id)
+        opts = ["--wait-seconds", str(args.wait_seconds)] if args.wait_seconds is not None else []
+        return invoke_browser_tool("trash-map", args.map_id, *opts)
     result = invoke_browser_tool("inspect", args.map_id)
     layers = result["layers"]
     if args.command == "inspect":
@@ -137,9 +139,11 @@ def main():
     field.add_argument("--marker", required=True, type=identifier)
     field.add_argument("--text", required=True, help="replacement description text, newlines allowed")
     field.add_argument("--apply", action="store_true", help="save and verify the change; otherwise perform a dry run")
-    commands.add_parser("create-map", help="create a new empty map in the dashboard and print its ID and URL")
+    create = commands.add_parser("create-map", help="create a new empty map in the dashboard and print its ID and URL")
+    create.add_argument("--wait-seconds", type=int, default=None, help="override the assist-click wait window")
     trash = commands.add_parser("trash-map", help="trash one map by ID; a human clicks its menu, the tool verifies")
     trash.add_argument("map_id", type=identifier)
+    trash.add_argument("--wait-seconds", type=int, default=None, help="override the assist-click wait window")
     args = cli.parse_args()
 
     try:
