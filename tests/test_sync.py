@@ -146,7 +146,7 @@ class IconSpecAnchorTests(unittest.TestCase):
         self.assertEqual(IconSpec.from_png(FAKE_PNG_128, "x.png", scale=0.5).anchor, (32, 32))
         plate = (REPO_ROOT / DEFAULT_ICON_FILE).read_bytes()
         self.assertEqual(png_size(plate), (384, 100))
-        self.assertEqual(IconSpec.from_png(plate, DEFAULT_ICON_FILE, scale=0.1125).anchor, (22, 6))
+        self.assertEqual(IconSpec.from_png(plate, DEFAULT_ICON_FILE, scale=0.09).anchor, (17, 4))
 
     def test_anchor_clamps_to_at_least_one_pixel(self):
         self.assertEqual(IconSpec.from_png(fake_png(2, 3), "x.png", scale=0.15).anchor, (1, 1))
@@ -418,10 +418,8 @@ class JoinedSpecTests(unittest.TestCase):
         for feature in features:
             self.assertEqual(feature.icon.source, DEFAULT_ICON_FILE)
             self.assertEqual(feature.icon.scale, DEFAULT_ICON_SCALE)
-            self.assertEqual(feature.icon.scale, 0.1125)
-            self.assertEqual(
-                feature.icon.anchor, (max(1, round(width * 0.1125 / 2)), max(1, round(height * 0.1125 / 2)))
-            )
+            self.assertEqual(feature.icon.scale, 0.09)
+            self.assertEqual(feature.icon.anchor, (max(1, round(width * 0.09 / 2)), max(1, round(height * 0.09 / 2))))
             self.assertEqual(feature.icon.b64, base64.b64encode(plate).decode("ascii"))
 
     def test_icon_file_override_applies_to_every_feature(self):
