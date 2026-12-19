@@ -2056,7 +2056,7 @@ class GateParameterTests(unittest.TestCase):
         transport = _FakeTransport([initial, initial, after], acks=[_ok_ack()])
         delete_layers(transport, "map-123", ["Test"], apply=True)
         meta = transport.write_meta[0]
-        self.assertEqual(meta["expect_names"], {"T1": "Test"})
+        self.assertEqual(meta["expect_names"], {"T1": "Test", "B": "base"})
         self.assertEqual(meta["expect_inventory"], ["B", "T1"])
 
 

@@ -1187,6 +1187,7 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
         encode_request(map_id, proto, [lv_addlayer(map_id, 1)]),
         protect,
         landed=lambda after: bool(set(after.layers) - pre_ids),
+        expect_names=pre_names,
         expect_inventory=sorted(pre_ids),
     )
     ok, ack_id, detail = parse_addlayer_ack(add.get("body", ""))
@@ -1230,7 +1231,7 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
             encode_request(map_id, proto, [lv_updatelayer(map_id, new_id, name)]),
             protect_renamed,
             landed=rename_landed,
-            expect_names={new_id: observed_name},
+            expect_names={**pre_names, new_id: observed_name},
             expect_inventory=sorted(pre_ids | {new_id}),
         )
     except SyncError as error:
@@ -1292,11 +1293,7 @@ def retire_base(
         raise SyncError("retirement gate closed: " + "; ".join(gate))
     protect = _protected_snapshot(model, exclude={base_id})
     wire = encode_request(map_id, model.proto, [lv_deletelayer(map_id, base_id)])
-    expect_names = {}
-    for key in vehicle_class_names():
-        nm = layer_name(key)
-        expect_names[find_layer_by_name(model, nm)] = nm
-    expect_names[base_id] = base_name
+    expect_names = {lid: layer.get("name") for lid, layer in model.layers.items()}
     result = transport.write_layer(
         wire,
         protect,
@@ -1411,7 +1408,7 @@ def delete_layers(transport: BrowserTransport, map_id: str, targets: list[str], 
             wire,
             protect,
             landed=lambda after, lid=layer_id: lid not in after.layers,
-            expect_names={layer_id: current.layers[layer_id].get("name")},
+            expect_names={lid: layer.get("name") for lid, layer in current.layers.items()},
             expect_inventory=sorted(current.layers),
         )
         ok, detail = parse_mutate_ack(result.get("body", ""))
@@ -1520,6 +1517,7 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
 
     protect_counts = _protected_counts(model, protect_ids)
     expected_ids = {m["id"] for m in live.get("markers", [])}
+    pre_names = {lid: layer.get("name") for lid, layer in model.layers.items()}
 
     pre_export = transport.export()
     print(
@@ -1533,7 +1531,14 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
         wire = batch_request(args.map_id, model.proto, args.layer, batch)
         wire_bytes = len(json.dumps(wire))
         print(f"batch {index}/{len(batches)}: {batch.op} x{len(batch.items)} ({wire_bytes} bytes on the wire)")
-        result = transport.write(wire, args.layer, expect_target, protect_counts, expect_inventory=sorted(model.layers))
+        result = transport.write(
+            wire,
+            args.layer,
+            expect_target,
+            protect_counts,
+            expect_inventory=sorted(model.layers),
+            expect_names=pre_names,
+        )
         if result.get("httpStatus") != 200:
             print(
                 f"batch {index}: POST returned HTTP {result.get('httpStatus')}: {result.get('body', '')[:300]}",
@@ -1552,6 +1557,8 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
         elif batch.op == "add":
             expected_ids |= {f.id for f in batch.items}
         problems = verify_readback(after, args.layer, batch, expected_ids, protect_counts)
+        problems += _verify_inventory(after, set(model.layers), f"after batch {index}")
+        problems += _verify_retained_names(after, pre_names, f"after batch {index}")
         problems += canary_errors(after, args.map_id, args.layer, checked_ids)
         for problem in problems:
             print(f"batch {index}: READBACK MISMATCH - {problem}", file=sys.stderr)
@@ -1665,6 +1672,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         )
         return 1
     protect_counts = _protected_counts(model, protect_ids)
+    pre_names = {lid: layer.get("name") for lid, layer in model.layers.items()}
     print(f"canary: PASS (proto={model.proto}, test layer empty, protected: {_counts_label(protect_counts)})")
 
     features = _wire_test_features(experiment)
@@ -1678,7 +1686,12 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         print(f"stage {label}: POST ({len(json.dumps(wire))} bytes)...")
         try:
             result = transport.write(
-                wire, args.layer, expect_target, protect_counts, expect_inventory=sorted(model.layers)
+                wire,
+                args.layer,
+                expect_target,
+                protect_counts,
+                expect_inventory=sorted(model.layers),
+                expect_names=pre_names,
             )
         except SyncError as error:
             print(f"stage {label}: WRITE GATE ABORT - {error}", file=sys.stderr)
@@ -1706,6 +1719,8 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
             if missing:
                 stage_problems.append(f"features missing after {label}: {', '.join(missing)}")
             stage_problems.extend(_verify_unchanged(after, protect_counts, f"after {label}"))
+            stage_problems.extend(_verify_inventory(after, set(model.layers), f"after {label}"))
+            stage_problems.extend(_verify_retained_names(after, pre_names, f"after {label}"))
         records.append(
             {
                 "stage": label,
@@ -1765,7 +1780,12 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         print(f"cleanup-delete {present_ids}: POST ({len(json.dumps(cleanup_wire))} bytes)...")
         try:
             cleanup_result = transport.write(
-                cleanup_wire, args.layer, len(present_ids), protect_counts, expect_inventory=sorted(model.layers)
+                cleanup_wire,
+                args.layer,
+                len(present_ids),
+                protect_counts,
+                expect_inventory=sorted(model.layers),
+                expect_names=pre_names,
             )
             cleanup_ack_ok, cleanup_detail = parse_mutate_ack(cleanup_result.get("body", ""))
             cleanup_stage_ok = cleanup_result.get("httpStatus") == 200 and cleanup_ack_ok
