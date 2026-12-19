@@ -926,6 +926,22 @@ class RunWireTestTests(unittest.TestCase):
         self.assertEqual(note_mock.call_args[0][1], "FAIL")
         self.assertEqual(len(transport.write_calls), 1)
 
+    def test_partial_add_skips_cleanup_with_exactly_one_post(self):
+        partial = make_model([target_layer(markers=[live_marker("_sync_wt_pt_batch_1")]), protected_layer()])
+        reads = [self.model([]), partial, partial, partial]
+        writes = [self.ok()]
+        transport = self.transport(reads, writes)
+        args = SimpleNamespace(experiment="points-batch", map_id=MID, layer=LAYER, protect=[ICON_LAYER])
+        with (
+            mock.patch("erpmap.sync._append_wire_test_note") as note_mock,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            code = run_wire_test(args, transport)
+        self.assertEqual(code, 1)
+        self.assertEqual(note_mock.call_args[0][1], "FAIL")
+        self.assertEqual(len(transport.write_calls), 1)
+
     def test_protect_defaults_cover_every_other_layer(self):
         reads = [self.model([]), self.model([]), self.model([]), self.model([])]
         writes = [self.ok()]
@@ -1389,6 +1405,18 @@ class LayerEnsureRetireTests(unittest.TestCase):
             retire_base(transport, self.MID, apply=True)
         self.assertIn("drifted", str(ctx.exception))
 
+    def test_retire_readback_rejects_retained_rename(self):
+        layers = [("BASE", "All ERP gantries | preview", 55)]
+        layers.extend((f"L-{key}", layer_name(key), 7) for key in vehicle_class_names())
+        model = _model(layers)
+        renamed = [layer for layer in layers if layer[0] != "BASE"]
+        renamed[0] = (renamed[0][0], "something else", renamed[0][2])
+        after = _model(renamed)
+        transport = _FakeTransport([model, after], acks=[_ok_ack()])
+        with self.assertRaises(SyncError) as ctx:
+            retire_base(transport, self.MID, apply=True)
+        self.assertIn("renamed", str(ctx.exception))
+
     def test_retire_absent_is_a_noop(self):
         transport = _FakeTransport([_model([("L1", "x", 0)])])
         layer_id, _ = retire_base(transport, self.MID, apply=True)
@@ -1649,6 +1677,22 @@ class DeleteLayersTests(unittest.TestCase):
         self.assertIn("drifted", str(ctx.exception))
         self.assertEqual(len(transport.write_calls), 1)
 
+    def test_readback_rejects_retained_rename(self):
+        initial = _model([("T1", "Test", 3), ("B", "base", 5)])
+        renamed = _model([("B", "renamed", 5)])
+        transport = _FakeTransport([initial, initial, renamed], acks=[_ok_ack()])
+        with self.assertRaises(SyncError) as ctx:
+            delete_layers(transport, self.MID, ["Test"], apply=True)
+        self.assertIn("renamed", str(ctx.exception))
+
+    def test_readback_rejects_extra_layer(self):
+        initial = _model([("T1", "Test", 3), ("B", "base", 5)])
+        extra = _model([("B", "base", 5), ("NEW", "newcomer", 0)])
+        transport = _FakeTransport([initial, initial, extra], acks=[_ok_ack()])
+        with self.assertRaises(SyncError) as ctx:
+            delete_layers(transport, self.MID, ["Test"], apply=True)
+        self.assertIn("inventory", str(ctx.exception))
+
     def test_apply_skips_already_gone_layer(self):
         initial = _model([("T1", "Test", 0), ("B", "base", 5)])
         gone = _model([("B", "base", 5)])
@@ -1904,6 +1948,18 @@ class RequireModelTests(unittest.TestCase):
         with self.assertRaises(SyncError):
             LiveModel.from_read(read)
 
+    def test_non_object_layer_record_rejects(self):
+        read = {
+            "httpStatus": 200,
+            "tokenPresent": True,
+            "mapIdOk": True,
+            "proto": 2,
+            "errors": [],
+            "layers": ["not-an-object"],
+        }
+        with self.assertRaises(SyncError):
+            LiveModel.from_read(read)
+
 
 class EnsureAdoptTests(unittest.TestCase):
     MID = "map-123"
@@ -1984,6 +2040,9 @@ class EmbeddedJsGuardTests(unittest.TestCase):
         self.assertIn("protected marker slot (17) is not a list", WRITE_JS)
         self.assertNotIn("(tl[17] || []).length", WRITE_JS)
         self.assertNotIn("(pl[17] || []).length", WRITE_JS)
+
+    def test_write_js_rejects_markers_without_id(self):
+        self.assertIn("marker without id", WRITE_JS)
 
     def test_read_js_rejects_non_list_marker_slot(self):
         self.assertIn("marker slot (17) is not a list", READ_JS)

@@ -315,6 +315,8 @@ class LiveModel:
     def from_read(cls, read: dict) -> LiveModel:
         layers: dict[str, dict] = {}
         for layer in read.get("layers", []):
+            if not isinstance(layer, dict):
+                raise SyncError(f"layer record is not an object in editor model: {str(layer)[:80]}")
             layer_id = layer.get("id")
             if not isinstance(layer_id, str) or not layer_id:
                 raise SyncError(f"layer record without an id in editor model: {str(layer)[:80]}")
@@ -741,9 +743,13 @@ READ_JS = r"""
       }
       rec.icons = icons;
       rec.markers = [];
-      for (const mk of mk17) {
+      for (let i = 0; i < mk17.length; i++) {
+        const mk = mk17[i];
         const mid = mk && mk[0];
-        if (typeof mid !== "string" || !mid) errors.push("target layer marker " + rec.markers.length + " has no id");
+        if (typeof mid !== "string" || !mid) {
+          errors.push("target layer marker " + i + " has no id");
+          continue;
+        }
         const attrs = {};
         for (const a of (mk[11] || [])) {
           if (Array.isArray(a) && a.length > 9 && typeof a[9] === "string") attrs[a[9]] = a;
@@ -824,6 +830,15 @@ WRITE_JS = r"""
     if (slot === null || slot === undefined) return 0;
     return null;
   };
+  const markersHaveIds = (layer) => {
+    const slot = layer[17];
+    if (!Array.isArray(slot)) return true;
+    for (const mk of slot) {
+      const mid = mk && mk[0];
+      if (typeof mid !== "string" || !mid) return false;
+    }
+    return true;
+  };
   if (TARGET != null) {
     const tl = layers.find((l) => l[0] === TARGET);
     if (!tl) return JSON.stringify({ aborted: "target layer missing" });
@@ -834,6 +849,7 @@ WRITE_JS = r"""
         aborted: "target marker count drifted: " + targetCount + " != " + EXPECT_TARGET,
       });
     }
+    if (!markersHaveIds(tl)) return JSON.stringify({ aborted: "marker without id: target layer" });
   }
   for (const pid of Object.keys(EXPECT_PROTECTED)) {
     const pl = layers.find((l) => l[0] === pid);
@@ -847,6 +863,7 @@ WRITE_JS = r"""
         aborted: "protected layer drifted: " + pid + " " + protectedCount + " != " + EXPECT_PROTECTED[pid],
       });
     }
+    if (!markersHaveIds(pl)) return JSON.stringify({ aborted: "marker without id: " + pid });
   }
   for (const nid of Object.keys(EXPECT_NAMES || {})) {
     const nl = layers.find((l) => l[0] === nid);
@@ -1132,6 +1149,24 @@ def _verify_unchanged(model: LiveModel, protect: dict, when: str) -> list[str]:
     return problems
 
 
+def _verify_inventory(model: LiveModel, expected_ids: set, when: str) -> list[str]:
+    actual = set(model.layers)
+    if actual == expected_ids:
+        return []
+    return [
+        f"layer inventory drifted {when}: extra={sorted(actual - expected_ids)} missing={sorted(expected_ids - actual)}"
+    ]
+
+
+def _verify_retained_names(model: LiveModel, expected_names: dict, when: str) -> list[str]:
+    problems = []
+    for layer_id, name in expected_names.items():
+        layer = model.layers.get(layer_id)
+        if layer is not None and layer.get("name") != name:
+            problems.append(f"layer {layer_id} renamed {when}: {layer.get('name')!r} != {name!r}")
+    return problems
+
+
 def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply: bool) -> tuple[str | None, str]:
     name = layer_name(class_key)
     model = transport.read_model(None)
@@ -1144,6 +1179,7 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
     proto = model.proto
     protect = _protected_snapshot(model)
     pre_ids = set(model.layers)
+    pre_names = {lid: layer.get("name") for lid, layer in model.layers.items()}
     add = transport.write_layer(
         encode_request(map_id, proto, [lv_addlayer(map_id, 1)]),
         protect,
@@ -1160,6 +1196,7 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
             "them to this request - inspect the map before retrying (unattributed layers are never adopted)"
         )
     problems = _verify_unchanged(after_add, protect, f"after addlayer for {name!r}")
+    problems.extend(_verify_retained_names(after_add, pre_names, f"after addlayer for {name!r}"))
     if not ok:
         problems.append(f"addlayer ack not ok: {detail} (readback new layer(s): {new_ids or 'none'})")
     if len(new_ids) != 1:
@@ -1181,11 +1218,13 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
 
     protect_renamed = dict(protect)
     protect_renamed[new_id] = 0
+    observed_name = (after_add.layers.get(new_id) or {}).get("name")
     try:
         rename = transport.write_layer(
             encode_request(map_id, proto, [lv_updatelayer(map_id, new_id, name)]),
             protect_renamed,
             landed=rename_landed,
+            expect_names={new_id: observed_name},
             expect_inventory=sorted(pre_ids | {new_id}),
         )
     except SyncError as error:
@@ -1194,6 +1233,8 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
     after_rename = transport.read_model(None)
     _require_model(after_rename)
     problems = _verify_unchanged(after_rename, protect, f"after renaming new layer {new_id}")
+    problems.extend(_verify_retained_names(after_rename, pre_names, f"after renaming new layer {new_id}"))
+    problems.extend(_verify_inventory(after_rename, pre_ids | {new_id}, f"after renaming new layer {new_id}"))
     if not ok2 and not rename.get("reconciled"):
         problems.append(f"rename ack not ok: {detail2}")
     renamed = (after_rename.layers.get(new_id) or {}).get("name")
@@ -1263,6 +1304,9 @@ def retire_base(
     if base_id in after.layers:
         problems.append(f"base layer {base_name!r} ({base_id}) still present after the delete")
     problems.extend(_verify_unchanged(after, protect, "after retiring the base layer"))
+    retained_names = {lid: layer.get("name") for lid, layer in model.layers.items() if lid != base_id}
+    problems.extend(_verify_inventory(after, set(model.layers) - {base_id}, "after retiring the base layer"))
+    problems.extend(_verify_retained_names(after, retained_names, "after retiring the base layer"))
     if problems:
         raise SyncError("retire readback failed: " + "; ".join(problems))
     return base_id, f"retired base layer {base_name!r} ({base_id})"
@@ -1366,10 +1410,14 @@ def delete_layers(transport: BrowserTransport, map_id: str, targets: list[str], 
             raise SyncError(f"deleting layer {name!r} ({layer_id}) failed: {detail}")
         after = transport.read_model(None)
         _require_model(after)
+        when = f"after deleting {name!r} ({layer_id})"
         problems = []
         if layer_id in after.layers:
             problems.append(f"layer {name!r} ({layer_id}) still present after delete")
-        problems.extend(_verify_unchanged(after, protect, f"after deleting {name!r} ({layer_id})"))
+        problems.extend(_verify_unchanged(after, protect, when))
+        retained_names = {lid: layer.get("name") for lid, layer in current.layers.items() if lid != layer_id}
+        problems.extend(_verify_inventory(after, set(current.layers) - {layer_id}, when))
+        problems.extend(_verify_retained_names(after, retained_names, when))
         if problems:
             raise SyncError("delete readback failed: " + "; ".join(problems))
     return resolved, not_found
