@@ -46,6 +46,9 @@ from erpmap.sync import (
     ensure_layer,
     features_from_joined,
     features_from_kml,
+    find_base_layer,
+    find_layer_by_name,
+    id_owner_conflicts,
     lv_addlayer,
     lv_deletefeatures,
     lv_deletelayer,
@@ -59,6 +62,8 @@ from erpmap.sync import (
     r7,
     resolve_icon_bytes,
     retire_base,
+    run_apply,
+    run_delete_layers,
     run_retire_base,
     run_wire_test,
     verify_readback,
@@ -574,10 +579,17 @@ class JoinedSpecTests(unittest.TestCase):
         self.assertEqual(three.description, "No ERP charge at this gantry\n" + RATES_VALIDITY_WINDOW)
 
     def test_vehicle_class_namespaces_feature_ids(self):
-        features, _ = self.build(vehicle_class="motorcycle")
-        self.assertEqual([f.id for f in features], ["motorcycle-erp-gantry-1", "motorcycle-erp-gantry-3"])
-        hgv, _ = self.build(vehicle_class="hgv")
-        self.assertEqual([f.id for f in hgv], ["hgv-erp-gantry-1", "hgv-erp-gantry-3"])
+        id_sets = {}
+        for slug in ("motorcycle", "car", "hgv", "vhg"):
+            features, _ = self.build(vehicle_class=slug)
+            ids = [f.id for f in features]
+            self.assertEqual(ids, [f"{slug}-erp-gantry-1", f"{slug}-erp-gantry-3"], ids)
+            id_sets[slug] = set(ids)
+        self.assertEqual(len(set().union(*id_sets.values())), 8)
+        plain, _ = self.build()
+        plain_ids = {f.id for f in plain}
+        self.assertEqual(plain_ids, {"erp-gantry-1", "erp-gantry-3"})
+        self.assertFalse(set().union(*id_sets.values()) & plain_ids)
 
     def test_vehicle_class_unknown_fails_loudly(self):
         with self.assertRaises(VehicleClassError):
@@ -890,11 +902,19 @@ class BatchingTests(unittest.TestCase):
         )
         batches = build_batches(plan, cap)
         ops = [b.op for b in batches]
-        self.assertEqual(ops, ["delete", "delete", "delete", "add", "add", "update", "style", "style"])
+        self.assertEqual(ops, ["add", "add", "update", "style", "style", "delete", "delete", "delete"])
         self.assertTrue(all(len(b.items) <= cap for b in batches))
         self.assertEqual([len(b.items) for b in batches if b.op == "delete"], [4, 4, 2])
         self.assertEqual([len(b.items) for b in batches if b.op == "add"], [4, 2])
         self.assertEqual([len(b.items) for b in batches if b.op == "style"], [4, 1])
+
+    def test_migration_orders_replacements_before_legacy_deletes(self):
+        plan = SyncPlan(deletes=["erp-gantry-1"], adds=[self.feature("car-erp-gantry-1")])
+        self.assertEqual([b.op for b in build_batches(plan)], ["add", "delete"])
+
+    def test_overlapping_ids_keep_delete_before_add(self):
+        plan = SyncPlan(deletes=["m1"], adds=[self.feature("m1")])
+        self.assertEqual([b.op for b in build_batches(plan)], ["delete", "add"])
 
     def test_batch_size_bounds(self):
         for size in (0, DEFAULT_BATCH_SIZE + 1, -1):
@@ -1148,6 +1168,32 @@ class ParseAddlayerAckTests(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertEqual(layer_id, "")
 
+    def test_inner_status_nonzero_is_failure(self):
+        bad = ")]}'\n" + json.dumps(
+            [[["mp.m", 0, None, [["mp.s", 5, None, None, None, None, [["P_X", "Untitled layer"]]]]]]]
+        )
+        ok, layer_id, detail = parse_addlayer_ack(bad)
+        self.assertFalse(ok)
+        self.assertEqual(layer_id, "")
+        self.assertIn("inner status", detail)
+
+    def test_non_mp_s_inner_node_is_failure(self):
+        bad = ")]}'\n" + json.dumps(
+            [[["mp.m", 0, None, [["mp.x", 0, None, None, None, None, [["P_X", "Untitled layer"]]]]]]]
+        )
+        ok, layer_id, _ = parse_addlayer_ack(bad)
+        self.assertFalse(ok)
+        self.assertEqual(layer_id, "")
+
+    def test_id_failing_id_re_is_failure(self):
+        bad = ")]}'\n" + json.dumps(
+            [[["mp.m", 0, None, [["mp.s", 0, None, None, None, None, [["bad id!", "Untitled layer"]]]]]]]
+        )
+        ok, layer_id, detail = parse_addlayer_ack(bad)
+        self.assertFalse(ok)
+        self.assertEqual(layer_id, "")
+        self.assertIn("bare id token", detail)
+
 
 class _FakeTransport:
     def __init__(self, models, acks=()):
@@ -1164,8 +1210,8 @@ class _FakeTransport:
             return self._models.pop(0)
         return self._models[0]
 
-    def write_layer(self, wire, expect_protected):
-        self.write_calls.append((wire, expect_protected))
+    def write_layer(self, wire, expect_protected, landed=None):
+        self.write_calls.append((wire, expect_protected, landed))
         body = self.acks.pop(0) if self.acks else _ok_ack()
         return {"aborted": None, "httpStatus": 200, "bytes": len(body), "body": body}
 
@@ -1208,18 +1254,42 @@ class LayerEnsureRetireTests(unittest.TestCase):
         self.assertEqual(transport.write_calls, [])
 
     def test_ensure_missing_apply_creates_then_names(self):
-        transport = _FakeTransport(
-            [_model([("BASE", "All ERP gantries | preview", 55)])],
-            acks=[_addlayer_ack("NEW1"), _ok_ack()],
-        )
+        before = _model([("BASE", "All ERP gantries | preview", 55)])
+        after_add = _model([("BASE", "All ERP gantries | preview", 55), ("NEW1", "Untitled layer", 0)])
+        after_rename = _model([("BASE", "All ERP gantries | preview", 55), ("NEW1", "ERP · Cars", 0)])
+        transport = _FakeTransport([before, after_add, after_rename], acks=[_addlayer_ack("NEW1"), _ok_ack()])
         layer_id, _ = ensure_layer(transport, self.MID, self.CAR, apply=True)
         self.assertEqual(layer_id, "NEW1")
         self.assertEqual(len(transport.write_calls), 2)
-        add_wire, add_prot = transport.write_calls[0]
+        add_wire, add_prot, _ = transport.write_calls[0]
         self.assertEqual(add_wire[30][0][9], [None, 1])
         self.assertIn("BASE", add_prot)
-        ren_wire, _ = transport.write_calls[1]
+        ren_wire, _, _ = transport.write_calls[1]
         self.assertEqual(ren_wire[30][0][11], ["NEW1", "ERP · Cars"])
+
+    def test_ensure_rename_drop_reports_orphan_layer(self):
+        before = _model([("BASE", "All ERP gantries | preview", 55)])
+        after_add = _model([("BASE", "All ERP gantries | preview", 55), ("NEW1", "Untitled layer", 0)])
+        transport = _FakeTransport([before, after_add, after_add], acks=[_addlayer_ack("NEW1"), _ok_ack()])
+        with self.assertRaises(SyncError) as ctx:
+            ensure_layer(transport, self.MID, self.CAR, apply=True)
+        self.assertIn("orphan", str(ctx.exception))
+
+    def test_ensure_stale_ack_id_is_rejected(self):
+        before = _model([("BASE", "All ERP gantries | preview", 55)])
+        transport = _FakeTransport([before, before, before], acks=[_addlayer_ack("BASE"), _ok_ack()])
+        with self.assertRaises(SyncError) as ctx:
+            ensure_layer(transport, self.MID, self.CAR, apply=True)
+        self.assertIn("ack id", str(ctx.exception))
+
+    def test_ensure_ack_without_new_layer_in_readback_is_rejected(self):
+        before = _model([("BASE", "All ERP gantries | preview", 55)])
+        after_add = _model([("BASE", "All ERP gantries | preview", 55), ("NEW1", "Untitled layer", 3)])
+        after_rename = _model([("BASE", "All ERP gantries | preview", 55), ("NEW1", "ERP · Cars", 3)])
+        transport = _FakeTransport([before, after_add, after_rename], acks=[_addlayer_ack("NEW1"), _ok_ack()])
+        with self.assertRaises(SyncError) as ctx:
+            ensure_layer(transport, self.MID, self.CAR, apply=True)
+        self.assertIn("not empty", str(ctx.exception))
 
     def test_retire_plan_reports_without_writing(self):
         model = _model([("BASE", "All ERP gantries | [ERP] badge preview (rates 2026-11-23)", 55)])
@@ -1229,14 +1299,43 @@ class LayerEnsureRetireTests(unittest.TestCase):
         self.assertEqual(transport.write_calls, [])
 
     def test_retire_apply_deletes_and_protects_others(self):
-        model = _model([("BASE", "All ERP gantries | preview", 55), ("L1", "keep", 3)])
-        transport = _FakeTransport([model], acks=[_ok_ack()])
+        layers = [("BASE", "All ERP gantries | preview", 55), ("L1", "keep", 3)]
+        layers.extend((f"L-{key}", layer_name(key), 7) for key in vehicle_class_names())
+        model = _model(layers)
+        after = _model([layer for layer in layers if layer[0] != "BASE"])
+        transport = _FakeTransport([model, after], acks=[_ok_ack()])
         layer_id, _ = retire_base(transport, self.MID, apply=True)
         self.assertEqual(layer_id, "BASE")
-        del_wire, prot = transport.write_calls[0]
+        del_wire, prot, _ = transport.write_calls[0]
         self.assertEqual(del_wire[30][0][10], ["BASE"])
         self.assertNotIn("BASE", prot)
         self.assertEqual(prot.get("L1"), 3)
+
+    def test_retire_apply_rechecks_gate_on_its_own_read(self):
+        fresh = _class_layer_model(missing=[layer_name("very_heavy_good_vehicle_big_bus")])
+        transport = _FakeTransport([fresh])
+        with self.assertRaises(SyncError) as ctx:
+            retire_base(transport, self.MID, apply=True)
+        self.assertIn("gate closed", str(ctx.exception))
+        self.assertEqual(transport.write_calls, [])
+
+    def test_retire_apply_refuses_when_base_id_changed_between_reads(self):
+        model = _class_layer_model()
+        transport = _FakeTransport([model])
+        with self.assertRaises(SyncError) as ctx:
+            retire_base(transport, self.MID, apply=True, expect_base_id="SOME_OTHER_ID")
+        self.assertIn("changed between reads", str(ctx.exception))
+        self.assertEqual(transport.write_calls, [])
+
+    def test_retire_readback_drift_raises(self):
+        layers = [("BASE", "All ERP gantries | preview", 55), ("L1", "keep", 3)]
+        layers.extend((f"L-{key}", layer_name(key), 7) for key in vehicle_class_names())
+        model = _model(layers)
+        drifted = _model([layer for layer in layers if layer[0] != "BASE" and layer[0] != "L1"] + [("L1", "keep", 9)])
+        transport = _FakeTransport([model, drifted], acks=[_ok_ack()])
+        with self.assertRaises(SyncError) as ctx:
+            retire_base(transport, self.MID, apply=True)
+        self.assertIn("drifted", str(ctx.exception))
 
     def test_retire_absent_is_a_noop(self):
         transport = _FakeTransport([_model([("L1", "x", 0)])])
@@ -1245,14 +1344,14 @@ class LayerEnsureRetireTests(unittest.TestCase):
         self.assertEqual(transport.write_calls, [])
 
 
-def _class_layer_model(base_present=True, missing=()):
+def _class_layer_model(base_present=True, missing=(), empty=()):
     layers = []
     if base_present:
         layers.append(("BASE", "All ERP gantries | [ERP] badge preview (rates 2026-11-23)", 55))
     for key in vehicle_class_names():
         nm = layer_name(key)
         if nm not in missing:
-            layers.append((f"L-{key}", nm, 0))
+            layers.append((f"L-{key}", nm, 0 if nm in empty else 55))
     return _model(layers)
 
 
@@ -1287,18 +1386,29 @@ class RunRetireBaseTests(unittest.TestCase):
         code = run_retire_base(self._args("apply"), transport)
         self.assertEqual(code, 0)
         self.assertEqual(len(transport.write_calls), 1)
-        wire, prot = transport.write_calls[0]
+        wire, prot, _ = transport.write_calls[0]
         self.assertEqual(wire[30][0][10], ["BASE"])
         self.assertNotIn("BASE", prot)
         self.assertEqual(len(prot), 4)
 
-    def test_apply_readback_failure_is_reported(self):
+    def test_apply_readback_failure_raises(self):
         before = _class_layer_model()
         transport = _FakeTransport([before, before], acks=[_ok_ack()])
-        with contextlib.redirect_stderr(io.StringIO()) as err:
-            code = run_retire_base(self._args("apply"), transport)
-        self.assertEqual(code, 1)
-        self.assertIn("still present", err.getvalue())
+        with self.assertRaises(SyncError) as ctx:
+            run_retire_base(self._args("apply"), transport)
+        self.assertIn("still present", str(ctx.exception))
+
+    def test_gate_refuses_when_a_class_layer_is_empty(self):
+        empty_name = layer_name("motorcycle")
+        model = _class_layer_model(empty=[empty_name])
+        for mode in ("plan", "apply"):
+            with self.subTest(mode=mode):
+                transport = _FakeTransport([model])
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = run_retire_base(self._args(mode), transport)
+                self.assertEqual(code, 1)
+                self.assertIn(empty_name, err.getvalue())
+                self.assertEqual(transport.write_calls, [])
 
     def test_no_base_is_a_clean_noop(self):
         transport = _FakeTransport([_class_layer_model(base_present=False)])
@@ -1314,10 +1424,23 @@ class WriteBackoffTests(unittest.TestCase):
         t.timeout = 1
         return t
 
+    def _read_result(self, layers):
+        return {
+            "httpStatus": 200,
+            "tokenPresent": True,
+            "mapIdOk": True,
+            "proto": 2,
+            "errors": [],
+            "layers": [{"id": lid, "name": nm, "marker_count": mc} for lid, nm, mc in layers],
+        }
+
     def test_write_retries_on_gate_429_then_succeeds(self):
         t = self._transport()
         t._run = mock.Mock(
-            side_effect=[{"aborted": "editor page returned HTTP 429"}, {"httpStatus": 200, "body": "ok"}]
+            side_effect=[
+                {"aborted": "editor page returned HTTP 429", "pageStatus": 429},
+                {"httpStatus": 200, "body": "ok"},
+            ]
         )
         with mock.patch("erpmap.sync.time.sleep") as sleep:
             result = t.write([1, 2], None, None, {})
@@ -1327,7 +1450,7 @@ class WriteBackoffTests(unittest.TestCase):
 
     def test_write_gives_up_after_max_retries(self):
         t = self._transport()
-        t._run = mock.Mock(return_value={"aborted": "editor page returned HTTP 429"})
+        t._run = mock.Mock(return_value={"aborted": "editor page returned HTTP 429", "pageStatus": 429})
         with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
             t.write([1, 2], None, None, {})
         self.assertEqual(t._run.call_count, WRITE_MAX_RETRIES + 1)
@@ -1339,6 +1462,62 @@ class WriteBackoffTests(unittest.TestCase):
             t.write([1, 2], None, None, {})
         self.assertEqual(t._run.call_count, 1)
         sleep.assert_not_called()
+
+    def test_abort_text_containing_429_without_page_status_raises_immediately(self):
+        t = self._transport()
+        t._run = mock.Mock(return_value={"aborted": "protected layer drifted: P_429 3 != 2"})
+        with mock.patch("erpmap.sync.time.sleep") as sleep, self.assertRaises(SyncError):
+            t.write([1, 2], None, None, {})
+        self.assertEqual(t._run.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_post_429_feature_write_blind_retries_then_raises(self):
+        t = self._transport()
+        t._run = mock.Mock(return_value={"aborted": None, "httpStatus": 429})
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t.write([1, 2], "L", 0, {})
+        self.assertEqual(t._run.call_count, WRITE_MAX_RETRIES + 1)
+
+    def test_post_429_layer_op_reconciles_when_landed(self):
+        t = self._transport()
+        landed_model = self._read_result([("NEW1", "Untitled layer", 0), ("KEEP", "k", 4)])
+        t._run = mock.Mock(side_effect=[{"aborted": None, "httpStatus": 429}, landed_model])
+        with mock.patch("erpmap.sync.time.sleep") as sleep:
+            result = t.write([1, 2], None, None, {"KEEP": 4}, landed=lambda after: "NEW1" in after.layers)
+        self.assertTrue(result["reconciled"])
+        self.assertEqual(result["httpStatus"], 200)
+        self.assertEqual(t._run.call_count, 2)
+        sleep.assert_not_called()
+
+    def test_post_429_layer_op_retries_when_not_landed(self):
+        t = self._transport()
+        t._run = mock.Mock(
+            side_effect=[
+                {"aborted": None, "httpStatus": 429},
+                self._read_result([]),
+                {"aborted": None, "httpStatus": 200, "body": "ok"},
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep") as sleep:
+            result = t.write([1, 2], None, None, {}, landed=lambda after: "NEW1" in after.layers)
+        self.assertEqual(result["httpStatus"], 200)
+        self.assertEqual(t._run.call_count, 3)
+        sleep.assert_called_once()
+
+    def test_post_429_layer_op_raises_when_reconcile_inconclusive(self):
+        t = self._transport()
+        bad = {"httpStatus": 500, "tokenPresent": False, "mapIdOk": False, "proto": 1, "errors": ["x"], "layers": []}
+        t._run = mock.Mock(side_effect=[{"aborted": None, "httpStatus": 429}, bad])
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t.write([1, 2], None, None, {}, landed=lambda after: True)
+        self.assertEqual(t._run.call_count, 2)
+
+    def test_post_429_layer_op_without_predicate_raises(self):
+        t = self._transport()
+        t._run = mock.Mock(return_value={"aborted": None, "httpStatus": 429})
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t.write([1, 2], None, None, {})
+        self.assertEqual(t._run.call_count, 1)
 
 
 class DeleteLayersTests(unittest.TestCase):
@@ -1374,11 +1553,20 @@ class DeleteLayersTests(unittest.TestCase):
         self.assertEqual(resolved, [("Test", "T1")])
         self.assertEqual(not_found, [])
         self.assertEqual(len(transport.write_calls), 1)
-        wire, prot = transport.write_calls[0]
+        wire, prot, _ = transport.write_calls[0]
         self.assertEqual(wire[30][0][10], ["T1"])
         self.assertNotIn("T1", prot)
         self.assertEqual(prot.get("B"), 55)
         self.assertEqual(prot.get("T2"), 0)
+
+    def test_stops_before_next_delete_when_previous_damaged_others(self):
+        initial = _model([("T1", "Test", 0), ("T2", "Two", 0), ("B", "base", 5)])
+        damaged = _model([("T2", "Two", 0), ("B", "base", 9)])
+        transport = _FakeTransport([initial, initial, damaged], acks=[_ok_ack()])
+        with self.assertRaises(SyncError) as ctx:
+            delete_layers(transport, self.MID, ["Test", "Two"], apply=True)
+        self.assertIn("drifted", str(ctx.exception))
+        self.assertEqual(len(transport.write_calls), 1)
 
     def test_apply_skips_already_gone_layer(self):
         initial = _model([("T1", "Test", 0), ("B", "base", 5)])
@@ -1400,6 +1588,157 @@ class DeleteLayersTests(unittest.TestCase):
         transport = _FakeTransport([initial, initial, drifted], acks=[_ok_ack()])
         with self.assertRaises(SyncError):
             delete_layers(transport, self.MID, ["Test"], apply=True)
+
+
+class AmbiguousLookupTests(unittest.TestCase):
+    def test_duplicate_layer_name_refuses(self):
+        model = _model([("A", "Dup", 1), ("B", "Dup", 2)])
+        with self.assertRaises(SyncError) as ctx:
+            find_layer_by_name(model, "Dup")
+        self.assertIn("ambiguous", str(ctx.exception))
+
+    def test_duplicate_base_prefix_refuses(self):
+        model = _model([("A", "All ERP gantries | one", 1), ("B", "All ERP gantries | two", 2)])
+        with self.assertRaises(SyncError) as ctx:
+            find_base_layer(model)
+        self.assertIn("ambiguous", str(ctx.exception))
+
+    def test_delete_target_matching_name_and_other_id_refuses(self):
+        model = _model([("X", "Named", 1), ("Named", "Other", 2)])
+        transport = _FakeTransport([model])
+        with self.assertRaises(SyncError) as ctx:
+            delete_layers(transport, "map-123", ["Named"], apply=False)
+        self.assertIn("ambiguous", str(ctx.exception))
+
+
+class IdOwnerConflictTests(unittest.TestCase):
+    def feature(self, fid):
+        return Feature(id=fid, name=fid, description="d", point=(103.85, 1.3))
+
+    def test_conflict_with_other_layer_id_reported(self):
+        other = {
+            "id": "L1",
+            "name": "a",
+            "marker_count": 1,
+            "style_ok": True,
+            "style_icon_count": 0,
+            "ids": ["car-erp-gantry-1"],
+        }
+        model = make_model([target_layer(), other])
+        problems = id_owner_conflicts(model, LAYER, [self.feature("car-erp-gantry-1")])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("already owned by layer L1", problems[0])
+
+    def test_free_ids_have_no_conflict(self):
+        other = {"id": "L1", "name": "a", "marker_count": 1, "style_ok": True, "style_icon_count": 0, "ids": ["other"]}
+        model = make_model([target_layer(), other])
+        self.assertEqual(id_owner_conflicts(model, LAYER, [self.feature("car-erp-gantry-1")]), [])
+
+    def test_layers_without_ids_key_are_ignored(self):
+        model = make_model([target_layer(), protected_layer()])
+        self.assertEqual(id_owner_conflicts(model, LAYER, [self.feature("car-erp-gantry-1")]), [])
+
+
+class RunApplyTests(unittest.TestCase):
+    def transport(self, reads, writes=()):
+        class FakeTransport:
+            def __init__(self):
+                self._reads = list(reads)
+                self._writes = list(writes)
+                self.write_calls = []
+
+            def read_model(self, target):
+                return self._reads.pop(0) if len(self._reads) > 1 else self._reads[-1]
+
+            def write(self, wire, target_layer, expect_target, expect_protected, landed=None):
+                self.write_calls.append({"expect_target": expect_target, "expect_protected": expect_protected})
+                if self._writes:
+                    return self._writes.pop(0)
+                body = _ok_ack()
+                return {"aborted": None, "httpStatus": 200, "bytes": len(body), "body": body}
+
+            def export(self):
+                return {"httpStatus": 200, "bytes": 0, "placemarkCount": 0, "dataUriCount": 0, "names": []}
+
+        return FakeTransport()
+
+    def args(self, protect=None):
+        return SimpleNamespace(map_id=MID, layer=LAYER, protect=protect or [], batch_size=DEFAULT_BATCH_SIZE)
+
+    def feature(self):
+        return Feature(id="f1", name="N", description="D", point=(103.85, 1.3))
+
+    def after_add_model(self, extra_layers=()):
+        marker = live_marker("f1", name="N", description="D", geo=point_geo(1.3, 103.85))
+        return make_model([target_layer(markers=[marker]), protected_layer(), *extra_layers])
+
+    def test_protect_defaults_to_every_other_layer(self):
+        initial = make_model([target_layer(), protected_layer()])
+        transport = self.transport([initial, self.after_add_model()])
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = run_apply(self.args(), transport, [self.feature()])
+        self.assertEqual(code, 0)
+        self.assertEqual(transport.write_calls[0]["expect_protected"], {ICON_LAYER: 55})
+
+    def test_explicit_protect_is_respected(self):
+        other = {"id": "OTHER", "name": "o", "marker_count": 9, "style_ok": True, "style_icon_count": 0}
+        initial = make_model([target_layer(), protected_layer(), other])
+        transport = self.transport([initial, self.after_add_model([other])])
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = run_apply(self.args(protect=[ICON_LAYER]), transport, [self.feature()])
+        self.assertEqual(code, 0)
+        self.assertEqual(transport.write_calls[0]["expect_protected"], {ICON_LAYER: 55})
+
+    def test_id_owned_by_other_layer_fails_before_writing(self):
+        other = {
+            "id": "OTHER",
+            "name": "o",
+            "marker_count": 1,
+            "style_ok": True,
+            "style_icon_count": 0,
+            "ids": ["f1"],
+        }
+        initial = make_model([target_layer(), other])
+        transport = self.transport([initial])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = run_apply(self.args(), transport, [self.feature()])
+        self.assertEqual(code, 1)
+        self.assertIn("already owned by layer OTHER", err.getvalue())
+        self.assertEqual(transport.write_calls, [])
+
+
+class RunDeleteLayersTests(unittest.TestCase):
+    MID = "map-123"
+
+    def _args(self, mode, targets):
+        return SimpleNamespace(mode=mode, map_id=self.MID, delete_layer=targets)
+
+    def test_plan_reports_and_writes_nothing(self):
+        model = _model([("T1", "Test", 3)])
+        transport = _FakeTransport([model])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = run_delete_layers(self._args("plan", ["Test"]), transport)
+        self.assertEqual(code, 0)
+        self.assertIn("would delete", out.getvalue())
+        self.assertEqual(transport.write_calls, [])
+
+    def test_apply_deletes_and_returns_zero(self):
+        initial = _model([("T1", "Test", 0), ("B", "base", 5)])
+        after = _model([("B", "base", 5)])
+        transport = _FakeTransport([initial, initial, after], acks=[_ok_ack()])
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = run_delete_layers(self._args("apply", ["Test"]), transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(transport.write_calls), 1)
+
+    def test_apply_unknown_target_returns_nonzero(self):
+        model = _model([("T1", "Test", 0)])
+        transport = _FakeTransport([model])
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+            code = run_delete_layers(self._args("apply", ["Ghost"]), transport)
+        self.assertEqual(code, 1)
+        self.assertIn("Ghost", err.getvalue())
+        self.assertEqual(transport.write_calls, [])
 
 
 if __name__ == "__main__":
