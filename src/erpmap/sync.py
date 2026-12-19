@@ -357,7 +357,7 @@ def canary_errors(model: LiveModel, map_id: str, target_layer: str, protect_ids:
     if target is None:
         errors.append(f"target layer {target_layer} is missing from the map")
         return errors
-    if not isinstance(target.get("marker_count"), int):
+    if type(target.get("marker_count")) is not int:
         errors.append("target layer marker slot (17) is not a list")
     if target.get("style_ok") is False:
         errors.append("target layer style slot (6) is not a list")
@@ -1201,7 +1201,10 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
     problems = _verify_unchanged(after_add, protect, f"after addlayer for {name!r}")
     problems.extend(_verify_retained_names(after_add, pre_names, f"after addlayer for {name!r}"))
     if not ok:
-        problems.append(f"addlayer ack not ok: {detail} (readback new layer(s): {new_ids or 'none'})")
+        message = f"addlayer ack not ok: {detail} (readback new layer(s): {new_ids or 'none'})"
+        if new_ids:
+            message += "; unattributed layer(s) may be orphaned on the map - inspect before retrying"
+        problems.append(message)
     if len(new_ids) != 1:
         problems.append(f"expected exactly one new layer after addlayer, readback shows {new_ids or 'none'}")
     if ok and ack_id not in new_ids:

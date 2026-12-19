@@ -1350,6 +1350,17 @@ class LayerEnsureRetireTests(unittest.TestCase):
             ensure_layer(transport, self.MID, self.CAR, apply=True)
         self.assertIn("ack id", str(ctx.exception))
 
+    def test_addlayer_ack_failure_reports_orphaned_layers(self):
+        before = _model([("BASE", "All ERP gantries | preview", 55)])
+        after_add = _model([("BASE", "All ERP gantries | preview", 55), ("NEW1", "Untitled layer", 0)])
+        transport = _FakeTransport([before, after_add], acks=["unparseable ack"])
+        with self.assertRaises(SyncError) as ctx:
+            ensure_layer(transport, self.MID, self.CAR, apply=True)
+        message = str(ctx.exception)
+        self.assertIn("ack not ok", message)
+        self.assertIn("orphaned", message)
+        self.assertIn("NEW1", message)
+
     def test_ensure_ack_without_new_layer_in_readback_is_rejected(self):
         before = _model([("BASE", "All ERP gantries | preview", 55)])
         after_add = _model([("BASE", "All ERP gantries | preview", 55), ("NEW1", "Untitled layer", 3)])
