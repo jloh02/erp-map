@@ -313,7 +313,14 @@ class LiveModel:
 
     @classmethod
     def from_read(cls, read: dict) -> LiveModel:
-        layers = {layer["id"]: layer for layer in read.get("layers", [])}
+        layers: dict[str, dict] = {}
+        for layer in read.get("layers", []):
+            layer_id = layer.get("id")
+            if not isinstance(layer_id, str) or not layer_id:
+                raise SyncError(f"layer record without an id in editor model: {str(layer)[:80]}")
+            if layer_id in layers:
+                raise SyncError(f"duplicate layer id in editor model: {layer_id}")
+            layers[layer_id] = layer
         return cls(
             http_status=read.get("httpStatus", 0),
             token_present=bool(read.get("tokenPresent")),
@@ -694,14 +701,24 @@ READ_JS = r"""
   }
   const meta = data[0], layers = data[1];
   out.mapIdOk = !!(meta && meta[0] === MID);
-  out.proto = (Array.isArray(meta[5]) && meta[5][6] !== undefined) ? meta[5][6] : 1;
+  const protoMeta = Array.isArray(meta && meta[5]) && Number.isInteger(meta[5][6]) ? meta[5][6] : null;
+  if (protoMeta === null) out.errors.push("no protocol version in page data");
+  out.proto = protoMeta;
   if (!Array.isArray(layers)) { out.errors.push("layers is not a list"); return JSON.stringify(out); }
   const v6 = (st) => ((st && st[16]) || []).find((x) => Array.isArray(x) && x[0] === 6);
   const r7 = (x) => Math.round(x * 1e7) / 1e7;
   const hex = (buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
   for (const layer of layers) {
+    const mk17 = Array.isArray(layer[17]) ? layer[17] : [];
+    let marker_count = 0;
+    if (Array.isArray(layer[17])) {
+      marker_count = layer[17].length;
+    } else if (layer[17] !== null && layer[17] !== undefined) {
+      errors.push("layer " + layer[0] + ": marker slot (17) is not a list");
+      marker_count = null;
+    }
     const rec = {
-      id: layer[0], name: layer[1], marker_count: (layer[17] || []).length,
+      id: layer[0], name: layer[1], marker_count: marker_count,
       style_ok: null, style_icon_count: 0,
     };
     const st = layer[6];
@@ -724,7 +741,9 @@ READ_JS = r"""
       }
       rec.icons = icons;
       rec.markers = [];
-      for (const mk of (layer[17] || [])) {
+      for (const mk of mk17) {
+        const mid = mk && mk[0];
+        if (typeof mid !== "string" || !mid) errors.push("target layer marker " + rec.markers.length + " has no id");
         const attrs = {};
         for (const a of (mk[11] || [])) {
           if (Array.isArray(a) && a.length > 9 && typeof a[9] === "string") attrs[a[9]] = a;
@@ -738,7 +757,7 @@ READ_JS = r"""
           else if (Array.isArray(sp[1]) && sp[1].length > 0) geo = { type: "line", coords: sp[1].map(pts) };
         }
         rec.markers.push({
-          id: mk[0], slots: (mk || []).length,
+          id: mid, slots: (mk || []).length,
           name: attrs[NAME_KEY] ? attrs[NAME_KEY][4] : null,
           description: attrs[DESC_KEY] ? attrs[DESC_KEY][4] : null,
           rate: attrs[RATE_KEY] ? attrs[RATE_KEY][4] : null,
@@ -746,7 +765,12 @@ READ_JS = r"""
         });
       }
     } else {
-      rec.ids = (layer[17] || []).map((mk) => (mk && mk[0]) || "");
+      rec.ids = [];
+      for (let i = 0; i < mk17.length; i++) {
+        const mid = mk17[i] && mk17[i][0];
+        if (typeof mid === "string" && mid) { rec.ids.push(mid); }
+        else { errors.push("layer " + layer[0] + ": marker " + i + " has no id"); }
+      }
     }
     out.layers.push(rec);
   }
@@ -759,6 +783,7 @@ WRITE_JS = r"""
 (async () => {
   const WIRE = __WIRE__, MID = __MAP_ID__, TARGET = __TARGET__;
   const EXPECT_TARGET = __EXPECT_TARGET__, EXPECT_PROTECTED = __EXPECT_PROTECTED__;
+  const EXPECT_NAMES = __EXPECT_NAMES__, EXPECT_INVENTORY = __EXPECT_INVENTORY__;
   let resp;
   try {
     resp = await fetch("/maps/d/u/0/edit?mid=" + encodeURIComponent(MID), { credentials: "include" });
@@ -787,7 +812,8 @@ WRITE_JS = r"""
   }
   const meta = data[0], layers = data[1];
   if (!meta || meta[0] !== MID) return JSON.stringify({ aborted: "map id mismatch" });
-  const proto = (Array.isArray(meta[5]) && meta[5][6] !== undefined) ? meta[5][6] : 1;
+  const proto = Array.isArray(meta[5]) && Number.isInteger(meta[5][6]) ? meta[5][6] : null;
+  if (proto === null) return JSON.stringify({ aborted: "no protocol version in page data" });
   if (proto !== WIRE[2]) {
     return JSON.stringify({ aborted: "protocol version drifted since canary: " + proto + " != " + WIRE[2] });
   }
@@ -807,6 +833,24 @@ WRITE_JS = r"""
     if ((pl[17] || []).length !== EXPECT_PROTECTED[pid]) {
       return JSON.stringify({
         aborted: "protected layer drifted: " + pid + " " + (pl[17] || []).length + " != " + EXPECT_PROTECTED[pid],
+      });
+    }
+  }
+  for (const nid of Object.keys(EXPECT_NAMES || {})) {
+    const nl = layers.find((l) => l[0] === nid);
+    if (!nl) return JSON.stringify({ aborted: "expected layer missing: " + nid });
+    if (nl[1] !== EXPECT_NAMES[nid]) {
+      return JSON.stringify({
+        aborted: "layer renamed: " + nid + " " + JSON.stringify(nl[1]) + " != " + JSON.stringify(EXPECT_NAMES[nid]),
+      });
+    }
+  }
+  if (EXPECT_INVENTORY != null) {
+    const have = layers.map((l) => l[0]).sort();
+    const want = EXPECT_INVENTORY.slice().sort();
+    if (have.length !== want.length || have.some((id, i) => id !== want[i])) {
+      return JSON.stringify({
+        aborted: "layer inventory drifted: " + JSON.stringify(have) + " != " + JSON.stringify(want),
       });
     }
   }
@@ -921,7 +965,9 @@ class BrowserTransport:
         target_layer: str,
         expect_target: int,
         expect_protected: dict,
-        landed: Callable[[LiveModel], bool] | None = None,
+        landed: Callable[[LiveModel], bool | None] | None = None,
+        expect_names: dict | None = None,
+        expect_inventory: list | None = None,
     ) -> dict:
         js = self._fill(
             WRITE_JS,
@@ -930,6 +976,8 @@ class BrowserTransport:
             target=target_layer,
             expect_target=expect_target,
             expect_protected=expect_protected,
+            expect_names=expect_names,
+            expect_inventory=expect_inventory,
         )
         delay = WRITE_RETRY_BASE_DELAY
         for attempt in range(WRITE_MAX_RETRIES + 1):
@@ -956,35 +1004,56 @@ class BrowserTransport:
                 state = self._reconcile_landed(landed, expect_protected)
                 if state is True:
                     return {"aborted": None, "httpStatus": 200, "bytes": 0, "body": "", "reconciled": True}
-                if state is False and attempt < WRITE_MAX_RETRIES:
-                    time.sleep(delay)
-                    delay = min(delay * 2, WRITE_RETRY_MAX_DELAY)
-                    continue
+                if state is False:
+                    if attempt < WRITE_MAX_RETRIES:
+                        time.sleep(delay)
+                        delay = min(delay * 2, WRITE_RETRY_MAX_DELAY)
+                        continue
+                    raise SyncError(
+                        f"write POST kept returning HTTP 429 and readback confirmed it never landed "
+                        f"after {WRITE_MAX_RETRIES + 1} attempts"
+                    )
                 raise SyncError(
                     "write POST returned HTTP 429 and readback could not confirm whether it landed; "
                     "inspect the map in plan mode before retrying"
                 )
             return result
 
-    def _reconcile_landed(self, landed: Callable[[LiveModel], bool], expect_protected: dict):
+    def _reconcile_landed(self, landed: Callable[[LiveModel], bool | None], expect_protected: dict):
         try:
             after = self.read_model(None)
         except SyncError:
             return None
-        if after.http_status != 200 or not after.map_id_ok or not after.token_present or after.errors:
+        try:
+            _require_model(after)
+        except SyncError:
             return None
-        if not landed(after):
-            return False
         for layer_id, count in expect_protected.items():
             layer = after.layers.get(layer_id)
             if layer is None or layer.get("marker_count") != count:
                 return None
-        return True
+        state = landed(after)
+        if state is None:
+            return None
+        return bool(state)
 
     def write_layer(
-        self, wire: list, expect_protected: dict, landed: Callable[[LiveModel], bool] | None = None
+        self,
+        wire: list,
+        expect_protected: dict,
+        landed: Callable[[LiveModel], bool | None] | None = None,
+        expect_names: dict | None = None,
+        expect_inventory: list | None = None,
     ) -> dict:
-        return self.write(wire, None, None, expect_protected, landed=landed)
+        return self.write(
+            wire,
+            None,
+            None,
+            expect_protected,
+            landed=landed,
+            expect_names=expect_names,
+            expect_inventory=expect_inventory,
+        )
 
     def export(self) -> dict:
         return self._run(self._fill(EXPORT_JS, map_id=self.map_id))
@@ -1003,6 +1072,8 @@ def _require_model(model: LiveModel) -> None:
     proto = model.proto
     if isinstance(proto, bool) or not isinstance(proto, int) or proto < 1:
         raise SyncError(f"editor model read failed: protocol version is not a positive integer: {proto!r}")
+    if not model.layers:
+        raise SyncError("editor model read failed: map has no layers")
 
 
 def find_layers_by_name(model: LiveModel, name: str) -> list[str]:
@@ -1065,30 +1136,48 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
         encode_request(map_id, proto, [lv_addlayer(map_id, 1)]),
         protect,
         landed=lambda after: bool(set(after.layers) - pre_ids),
+        expect_inventory=sorted(pre_ids),
     )
     ok, ack_id, detail = parse_addlayer_ack(add.get("body", ""))
     after_add = transport.read_model(None)
     _require_model(after_add)
-    problems = _verify_unchanged(after_add, protect, f"after addlayer for {name!r}")
     new_ids = sorted(set(after_add.layers) - pre_ids)
-    if not ok and not add.get("reconciled"):
+    if add.get("reconciled"):
+        raise SyncError(
+            f"addlayer POST returned 429 and readback shows new layer(s) {new_ids or 'none'}; no ack can attribute "
+            "them to this request - inspect the map before retrying (unattributed layers are never adopted)"
+        )
+    problems = _verify_unchanged(after_add, protect, f"after addlayer for {name!r}")
+    if not ok:
         problems.append(f"addlayer ack not ok: {detail} (readback new layer(s): {new_ids or 'none'})")
-    if (ok or add.get("reconciled")) and len(new_ids) != 1:
+    if len(new_ids) != 1:
         problems.append(f"expected exactly one new layer after addlayer, readback shows {new_ids or 'none'}")
-    if ok and not add.get("reconciled") and ack_id not in new_ids:
+    if ok and ack_id not in new_ids:
         problems.append(f"addlayer ack id {ack_id!r} != readback new layer(s) {new_ids or 'none'}")
-    if len(new_ids) == 1:
-        new_layer_count = after_add.layers[new_ids[0]].get("marker_count") or 0
-        if new_layer_count != 0:
-            problems.append(f"new layer {new_ids[0]} for {name!r} is not empty: {new_layer_count} markers")
+    new_count = after_add.layers[new_ids[0]].get("marker_count") if len(new_ids) == 1 else None
+    if type(new_count) is not int or new_count != 0:
+        problems.append(f"new layer for {name!r} has marker count {new_count!r}, expected integer 0")
     if problems:
         raise SyncError(f"creating layer {name!r} failed: " + "; ".join(problems))
     new_id = new_ids[0]
-    rename = transport.write_layer(
-        encode_request(map_id, proto, [lv_updatelayer(map_id, new_id, name)]),
-        protect,
-        landed=lambda after, lid=new_id: (after.layers.get(lid) or {}).get("name") == name,
-    )
+
+    def rename_landed(after: LiveModel, lid: str = new_id, want: str = name) -> bool | None:
+        layer = after.layers.get(lid)
+        if layer is None:
+            return None
+        return layer.get("name") == want
+
+    protect_renamed = dict(protect)
+    protect_renamed[new_id] = 0
+    try:
+        rename = transport.write_layer(
+            encode_request(map_id, proto, [lv_updatelayer(map_id, new_id, name)]),
+            protect_renamed,
+            landed=rename_landed,
+            expect_inventory=sorted(pre_ids | {new_id}),
+        )
+    except SyncError as error:
+        raise SyncError(f"naming layer {name!r} failed: {error}; orphan layer {new_id} left on the map") from error
     ok2, detail2 = parse_mutate_ack(rename.get("body", ""))
     after_rename = transport.read_model(None)
     _require_model(after_rename)
@@ -1141,7 +1230,18 @@ def retire_base(
         raise SyncError("retirement gate closed: " + "; ".join(gate))
     protect = _protected_snapshot(model, exclude={base_id})
     wire = encode_request(map_id, model.proto, [lv_deletelayer(map_id, base_id)])
-    result = transport.write_layer(wire, protect, landed=lambda after, lid=base_id: lid not in after.layers)
+    expect_names = {}
+    for key in vehicle_class_names():
+        nm = layer_name(key)
+        expect_names[find_layer_by_name(model, nm)] = nm
+    expect_names[base_id] = base_name
+    result = transport.write_layer(
+        wire,
+        protect,
+        landed=lambda after, lid=base_id: lid not in after.layers,
+        expect_names=expect_names,
+        expect_inventory=sorted(model.layers),
+    )
     ok, detail = parse_mutate_ack(result.get("body", ""))
     if not ok and not result.get("reconciled"):
         raise SyncError(f"retiring base layer {base_name!r} failed: {detail}")
@@ -1242,7 +1342,13 @@ def delete_layers(transport: BrowserTransport, map_id: str, targets: list[str], 
             continue
         protect = _protected_snapshot(current, exclude={layer_id})
         wire = encode_request(map_id, current.proto, [lv_deletelayer(map_id, layer_id)])
-        result = transport.write_layer(wire, protect, landed=lambda after, lid=layer_id: lid not in after.layers)
+        result = transport.write_layer(
+            wire,
+            protect,
+            landed=lambda after, lid=layer_id: lid not in after.layers,
+            expect_names={layer_id: current.layers[layer_id].get("name")},
+            expect_inventory=sorted(current.layers),
+        )
         ok, detail = parse_mutate_ack(result.get("body", ""))
         if not ok and not result.get("reconciled"):
             raise SyncError(f"deleting layer {name!r} ({layer_id}) failed: {detail}")
@@ -1317,8 +1423,9 @@ def print_plan(plan: SyncPlan) -> None:
 
 def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int:
     model = transport.read_model(args.layer)
-    protect_ids = list(args.protect) or sorted(set(model.layers) - {args.layer})
-    errors = canary_errors(model, args.map_id, args.layer, protect_ids)
+    protect_ids = sorted(set(model.layers) - {args.layer})
+    checked_ids = sorted(set(protect_ids) | set(args.protect))
+    errors = canary_errors(model, args.map_id, args.layer, checked_ids)
     if errors:
         for error in errors:
             print(f"canary: FAIL - {error}", file=sys.stderr)
@@ -1336,7 +1443,7 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
         print("zero drift: layer already matches the spec")
         return 0
 
-    conflicts = id_owner_conflicts(model, args.layer, features)
+    conflicts = id_owner_conflicts(model, args.layer, plan.adds)
     if conflicts:
         for conflict in conflicts:
             print(f"preflight: FAIL - {conflict}", file=sys.stderr)
@@ -1357,7 +1464,7 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
         wire = batch_request(args.map_id, model.proto, args.layer, batch)
         wire_bytes = len(json.dumps(wire))
         print(f"batch {index}/{len(batches)}: {batch.op} x{len(batch.items)} ({wire_bytes} bytes on the wire)")
-        result = transport.write(wire, args.layer, expect_target, protect_counts)
+        result = transport.write(wire, args.layer, expect_target, protect_counts, expect_inventory=sorted(model.layers))
         if result.get("httpStatus") != 200:
             print(
                 f"batch {index}: POST returned HTTP {result.get('httpStatus')}: {result.get('body', '')[:300]}",
@@ -1376,7 +1483,7 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
         elif batch.op == "add":
             expected_ids |= {f.id for f in batch.items}
         problems = verify_readback(after, args.layer, batch, expected_ids, protect_counts)
-        problems += canary_errors(after, args.map_id, args.layer, protect_ids)
+        problems += canary_errors(after, args.map_id, args.layer, checked_ids)
         for problem in problems:
             print(f"batch {index}: READBACK MISMATCH - {problem}", file=sys.stderr)
         if problems:
@@ -1410,6 +1517,9 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
 
     final = transport.read_model(args.layer)
     target = final.target(args.layer)
+    if target is None:
+        print(f"final: target layer {args.layer} vanished after the last batch", file=sys.stderr)
+        return 1
     final_counts = {}
     for protect_id in protect_counts:
         layer = final.layers.get(protect_id)
@@ -1459,8 +1569,9 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         print(f"--experiment must be one of: {', '.join(WIRE_TEST_EXPERIMENTS)}", file=sys.stderr)
         return 1
     model = transport.read_model(args.layer)
-    protect_ids = list(args.protect) or sorted(set(model.layers) - {args.layer})
-    errors = canary_errors(model, args.map_id, args.layer, protect_ids)
+    protect_ids = sorted(set(model.layers) - {args.layer})
+    checked_ids = sorted(set(protect_ids) | set(args.protect))
+    errors = canary_errors(model, args.map_id, args.layer, checked_ids)
     if errors:
         for error in errors:
             print(f"canary: FAIL - {error}", file=sys.stderr)
@@ -1485,7 +1596,9 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
     for label, wire in action_stages:
         print(f"stage {label}: POST ({len(json.dumps(wire))} bytes)...")
         try:
-            result = transport.write(wire, args.layer, expect_target, protect_counts)
+            result = transport.write(
+                wire, args.layer, expect_target, protect_counts, expect_inventory=sorted(model.layers)
+            )
         except SyncError as error:
             print(f"stage {label}: WRITE GATE ABORT - {error}", file=sys.stderr)
             records.append({"stage": label, "wire": wire, "aborted": str(error)})
@@ -1498,6 +1611,20 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
             {"id": fid, "present": fid in markers_after, "geo": markers_after.get(fid, {}).get("geo")}
             for fid in created_ids
         ]
+        stage_problems = []
+        try:
+            _require_model(after)
+        except SyncError as error:
+            stage_problems.append(str(error))
+        else:
+            expected_count = expect_target + len(created_ids) if label.startswith("add") else expect_target
+            actual_count = (after.target(args.layer) or {}).get("marker_count")
+            if actual_count != expected_count:
+                stage_problems.append(f"target marker count {actual_count} != expected {expected_count}")
+            missing = [fid for fid in created_ids if fid not in markers_after]
+            if missing:
+                stage_problems.append(f"features missing after {label}: {', '.join(missing)}")
+            stage_problems.extend(_verify_unchanged(after, protect_counts, f"after {label}"))
         records.append(
             {
                 "stage": label,
@@ -1509,12 +1636,18 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
                 "ackOk": ack_ok,
                 "observedMarkers": observed,
                 "targetMarkerCount": (after.target(args.layer) or {}).get("marker_count"),
+                "problems": stage_problems,
             }
         )
         print(
             f"stage {label}: HTTP {result.get('httpStatus')}, ack {detail}, target now "
             f"{(after.target(args.layer) or {}).get('marker_count')} marker(s): {json.dumps(observed)}"
         )
+        if stage_problems:
+            for problem in stage_problems:
+                print(f"stage {label}: VERIFY FAIL - {problem}", file=sys.stderr)
+            ok = False
+            break
         if result.get("httpStatus") == 200 and ack_ok:
             if label.startswith("add"):
                 expect_target = (after.target(args.layer) or {}).get("marker_count", expect_target)
@@ -1523,16 +1656,27 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
             break
 
     current = transport.read_model(args.layer)
-    present_ids = [
-        fid for fid in created_ids if fid in {m["id"] for m in (current.target(args.layer) or {}).get("markers", [])}
-    ]
+    present_ids = []
+    try:
+        _require_model(current)
+        present_ids = [
+            fid
+            for fid in created_ids
+            if fid in {m["id"] for m in (current.target(args.layer) or {}).get("markers", [])}
+        ]
+    except SyncError as error:
+        ok = False
+        records.append({"stage": "cleanup-delete", "wire": None, "aborted": str(error)})
+        print(f"cleanup-delete: model read failed - {error}", file=sys.stderr)
     if present_ids:
         cleanup_wire = encode_request(
             args.map_id, model.proto, [lv_deletefeatures(args.map_id, args.layer, present_ids)]
         )
         print(f"cleanup-delete {present_ids}: POST ({len(json.dumps(cleanup_wire))} bytes)...")
         try:
-            cleanup_result = transport.write(cleanup_wire, args.layer, len(present_ids), protect_counts)
+            cleanup_result = transport.write(
+                cleanup_wire, args.layer, len(present_ids), protect_counts, expect_inventory=sorted(model.layers)
+            )
             cleanup_ack_ok, cleanup_detail = parse_mutate_ack(cleanup_result.get("body", ""))
             cleanup_stage_ok = cleanup_result.get("httpStatus") == 200 and cleanup_ack_ok
             records.append(
@@ -1556,11 +1700,16 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
             records.append({"stage": "cleanup-delete", "wire": cleanup_wire, "aborted": str(error)})
             ok = False
     else:
-        print("cleanup-delete: skipped (no created feature landed)")
-        records.append({"stage": "cleanup-delete", "wire": None, "skipped": "no created feature landed"})
+        if ok:
+            print("cleanup-delete: skipped (no created feature landed)")
+            records.append({"stage": "cleanup-delete", "wire": None, "skipped": "no created feature landed"})
 
     final = transport.read_model(args.layer)
     final_errors = []
+    try:
+        _require_model(final)
+    except SyncError as error:
+        final_errors.append(str(error))
     if (final.target(args.layer) or {}).get("marker_count") != 0:
         final_errors.append("test layer not empty after cleanup")
     for protect_id, count in protect_counts.items():
@@ -1678,7 +1827,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="LAYER",
-        help="layer that must exist and stay unchanged (repeatable; default: every layer except --layer)",
+        help="layer that must exist (repeatable; containment always covers every layer except --layer)",
     )
     cli.add_argument(
         "--experiment",
@@ -1852,7 +2001,9 @@ def main(argv=None) -> int:
 
         if args.mode == "plan":
             model = transport.read_model(args.layer)
-            errors = canary_errors(model, args.map_id, args.layer, args.protect)
+            plan_protect_ids = sorted(set(model.layers) - {args.layer})
+            plan_checked_ids = sorted(set(plan_protect_ids) | set(args.protect))
+            errors = canary_errors(model, args.map_id, args.layer, plan_checked_ids)
             if errors:
                 for error in errors:
                     print(f"canary: FAIL - {error}", file=sys.stderr)
@@ -1860,7 +2011,7 @@ def main(argv=None) -> int:
             print(f"canary: PASS (proto={model.proto}, target {model.target(args.layer)['marker_count']} markers)")
             live = model.target(args.layer)
             plan = plan_diff({m["id"]: m for m in live.get("markers", [])}, live.get("icons", {}), features)
-            conflicts = id_owner_conflicts(model, args.layer, features)
+            conflicts = id_owner_conflicts(model, args.layer, plan.adds)
             if conflicts:
                 for conflict in conflicts:
                     print(f"preflight: FAIL - {conflict}", file=sys.stderr)
