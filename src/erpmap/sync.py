@@ -577,46 +577,107 @@ def batch_request(map_id: str, protocol_version, layer_id: str, batch: Batch) ->
     return encode_request(map_id, protocol_version, lvs)
 
 
-def _batch_landed(batch: Batch, layer_id: str, expected_ids: set):
-    if batch.op in ("delete", "add"):
-        want = expected_ids - set(batch.items) if batch.op == "delete" else expected_ids | {f.id for f in batch.items}
+def _icon_matches(live: dict | None, sha, anchor, scale) -> bool:
+    if live is None:
+        return False
+    if live.get("sha") != sha:
+        return False
+    if tuple(live.get("anchor") or ()) != tuple(anchor or ()):
+        return False
+    live_scale = live.get("scale")
+    return type(live_scale) in (int, float) and abs(float(live_scale) - scale) <= 1e-9
 
-        def ids_landed(after: LiveModel) -> bool:
-            return {m["id"] for m in (after.target(layer_id) or {}).get("markers", [])} == want
 
-        return ids_landed
+def _marker_content_matches(marker: dict, feature: Feature) -> bool:
+    if marker.get("name") != feature.name or marker.get("description") != feature.description:
+        return False
+    if feature.rate is not None and marker.get("rate") != feature.rate:
+        return False
+    return _live_geo(marker) == _feature_geo(feature)
+
+
+def _batch_landed(batch: Batch, layer_id: str, expected_ids: set, pre_icons: dict | None = None):
+    if batch.op == "add":
+        new_features = {feature.id: feature for feature in batch.items}
+
+        def add_landed(after: LiveModel):
+            markers = {m["id"]: m for m in (after.target(layer_id) or {}).get("markers", [])}
+            if set(markers) - set(expected_ids) - set(new_features):
+                return None
+            missing = [fid for fid in new_features if fid not in markers]
+            if len(missing) == len(new_features):
+                return False
+            if missing:
+                return None
+            for fid, feature in new_features.items():
+                if not _marker_content_matches(markers[fid], feature):
+                    return None
+            return True
+
+        return add_landed
+    if batch.op == "delete":
+        gone = set(batch.items)
+
+        def delete_landed(after: LiveModel):
+            markers = {m["id"] for m in (after.target(layer_id) or {}).get("markers", [])}
+            remaining = [fid for fid in gone if fid in markers]
+            if not remaining:
+                return True
+            if len(remaining) == len(gone):
+                return False
+            return None
+
+        return delete_landed
     if batch.op == "update":
 
         def values_landed(after: LiveModel):
             markers = {m["id"]: m for m in (after.target(layer_id) or {}).get("markers", [])}
             if set(markers) != expected_ids:
                 return None
+            applied = pending = 0
             for feature, changes in batch.items:
                 marker = markers.get(feature.id)
                 if marker is None:
                     return None
-                for attr, (_old, value) in changes.items():
-                    if marker.get(attr) != value:
-                        return False
-            return True
+                for attr, (old, new) in changes.items():
+                    got = marker.get(attr)
+                    if got == new:
+                        applied += 1
+                    elif got == old:
+                        pending += 1
+                    else:
+                        return None
+            total = sum(len(changes) for _feature, changes in batch.items)
+            if applied == total:
+                return True
+            if pending == total:
+                return False
+            return None
 
         return values_landed
     if batch.op == "style":
 
-        def styles_landed(after: LiveModel) -> bool:
+        def styles_landed(after: LiveModel):
             icons = (after.target(layer_id) or {}).get("icons", {})
+            states = []
             for feature_id, icon in batch.items:
                 live = icons.get(feature_id)
-                if live is None:
-                    return False
-                if live.get("sha") != icon.sha256:
-                    return False
-                if tuple(live.get("anchor") or ()) != tuple(icon.anchor or ()):
-                    return False
-                scale = live.get("scale")
-                if type(scale) not in (int, float) or abs(float(scale) - icon.scale) > 1e-9:
-                    return False
-            return True
+                before = (pre_icons or {}).get(feature_id)
+                if _icon_matches(live, icon.sha256, icon.anchor, icon.scale):
+                    states.append("intended")
+                elif before is None:
+                    states.append("pending" if live is None else "divergent")
+                elif _icon_matches(live, before.get("sha"), before.get("anchor"), before.get("scale")):
+                    states.append("pending")
+                else:
+                    states.append("divergent")
+            if "divergent" in states:
+                return None
+            if all(state == "intended" for state in states):
+                return True
+            if all(state == "pending" for state in states):
+                return False
+            return None
 
         return styles_landed
     raise SyncError(f"unknown batch op {batch.op!r}")
@@ -839,6 +900,7 @@ WRITE_JS = r"""
   const WIRE = __WIRE__, MID = __MAP_ID__, TARGET = __TARGET__;
   const EXPECT_TARGET = __EXPECT_TARGET__, EXPECT_PROTECTED = __EXPECT_PROTECTED__;
   const EXPECT_NAMES = __EXPECT_NAMES__, EXPECT_INVENTORY = __EXPECT_INVENTORY__;
+  const EXPECT_ATTRS = __EXPECT_ATTRS__;
   let resp;
   try {
     resp = await fetch("/maps/d/u/0/edit?mid=" + encodeURIComponent(MID), { credentials: "include" });
@@ -899,6 +961,17 @@ WRITE_JS = r"""
       });
     }
     if (!markersHaveIds(tl)) return JSON.stringify({ aborted: "marker without id: target layer" });
+    for (const fid of Object.keys(EXPECT_ATTRS || {})) {
+      const pmk = (tl[17] || []).find((m) => Array.isArray(m) && m[0] === fid);
+      if (!pmk) return JSON.stringify({ aborted: "pinned marker missing: " + fid });
+      const pattrs = pmk[11] || [];
+      for (const pin of EXPECT_ATTRS[fid]) {
+        const pa = pattrs.find((x) => Array.isArray(x) && x[9] === pin[0]) || [];
+        if (pa[4] !== pin[1]) {
+          return JSON.stringify({ aborted: "pinned attribute drifted: " + pin[0] + " on " + fid });
+        }
+      }
+    }
   }
   for (const pid of Object.keys(EXPECT_PROTECTED)) {
     const pl = layers.find((l) => l[0] === pid);
@@ -1033,19 +1106,20 @@ class BrowserTransport:
             js = js.replace(f"__{name.upper()}__", json.dumps(value))
         return js
 
-    def read_model(self, target_layer: str) -> LiveModel:
+    def read_model(self, target_layer: str | None) -> LiveModel:
         js = self._fill(READ_JS, map_id=self.map_id, target=target_layer)
         return LiveModel.from_read(self._run(js))
 
     def write(
         self,
         wire: list,
-        target_layer: str,
+        target_layer: str | None,
         expect_target: int,
         expect_protected: dict,
         landed: Callable[[LiveModel], bool | None] | None = None,
         expect_names: dict | None = None,
         expect_inventory: list | None = None,
+        expect_attrs: dict | None = None,
     ) -> dict:
         js = self._fill(
             WRITE_JS,
@@ -1056,6 +1130,7 @@ class BrowserTransport:
             expect_protected=expect_protected,
             expect_names=expect_names,
             expect_inventory=expect_inventory,
+            expect_attrs=expect_attrs,
         )
         delay = WRITE_RETRY_BASE_DELAY
         for attempt in range(WRITE_MAX_RETRIES + 1):
@@ -1091,7 +1166,9 @@ class BrowserTransport:
                 )
             return result
 
-    def _reconcile_landed(self, landed: Callable[[LiveModel], bool | None], expect_protected: dict, target_layer: str):
+    def _reconcile_landed(
+        self, landed: Callable[[LiveModel], bool | None], expect_protected: dict, target_layer: str | None
+    ):
         try:
             after = self.read_model(target_layer)
         except SyncError:
@@ -1566,19 +1643,27 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
     )
 
     batches = build_batches(plan, args.batch_size)
+    attr_keys = {"name": NAME_KEY, "description": DESCRIPTION_KEY, "rate": RATE_KEY}
     for index, batch in enumerate(batches, 1):
         expect_target = len(expected_ids)
         wire = batch_request(args.map_id, model.proto, args.layer, batch)
         wire_bytes = len(json.dumps(wire))
         print(f"batch {index}/{len(batches)}: {batch.op} x{len(batch.items)} ({wire_bytes} bytes on the wire)")
+        expect_attrs = None
+        if batch.op == "update":
+            expect_attrs = {
+                feature.id: [[attr_keys[attr], old] for attr, (old, _new) in changes.items()]
+                for feature, changes in batch.items
+            }
         result = transport.write(
             wire,
             args.layer,
             expect_target,
             protect_counts,
-            landed=_batch_landed(batch, args.layer, expected_ids),
+            landed=_batch_landed(batch, args.layer, expected_ids, pre_icons=live.get("icons", {})),
             expect_inventory=sorted(model.layers),
             expect_names=pre_names,
+            expect_attrs=expect_attrs,
         )
         if result.get("httpStatus") != 200:
             print(
@@ -1730,8 +1815,13 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
     created_ids = [f.id for f in features]
     created_id_set = set(created_ids)
 
-    def action_landed(after: LiveModel) -> bool:
-        return {m["id"] for m in (after.target(args.layer) or {}).get("markers", [])} == created_id_set
+    def action_landed(after: LiveModel):
+        markers = {m["id"] for m in (after.target(args.layer) or {}).get("markers", [])}
+        if markers == created_id_set:
+            return True
+        if not markers:
+            return False
+        return None
 
     action_stages = stages[:-1]
     records = []
@@ -1834,8 +1924,13 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         cleanup_attempted = True
         gone = set(present_ids)
 
-        def cleanup_landed(after: LiveModel, removed: set = gone) -> bool:
-            return not ({m["id"] for m in (after.target(args.layer) or {}).get("markers", [])} & removed)
+        def cleanup_landed(after: LiveModel, removed: set = gone):
+            markers = {m["id"] for m in (after.target(args.layer) or {}).get("markers", [])}
+            if removed.isdisjoint(markers):
+                return True
+            if removed <= markers:
+                return False
+            return None
 
         cleanup_wire = encode_request(
             args.map_id, model.proto, [lv_deletefeatures(args.map_id, args.layer, present_ids)]

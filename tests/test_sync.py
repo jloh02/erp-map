@@ -1707,7 +1707,7 @@ class WriteBackoffTests(unittest.TestCase):
         t = self._transport()
         feature = Feature(id="f1", name="N", description="D", point=(103.85, 1.3))
         pred = _batch_landed(Batch("add", [feature]), "L", set())
-        marker = {"id": "f1", "slots": 12, "name": "N", "description": "D", "rate": None, "geo": None}
+        marker = live_marker("f1", name="N", description="D", geo=point_geo(1.3, 103.85))
         seen = []
 
         def run(js):
@@ -1743,6 +1743,81 @@ class WriteBackoffTests(unittest.TestCase):
         self.assertNotIn("reconciled", result)
         self.assertIn('TARGET = "L"', seen[1])
         self.assertEqual(len(seen), 3)
+
+    def test_reconcile_update_divergent_value_stops(self):
+        t = self._transport()
+        feature = Feature(id="f1", name="n2", description="d", point=(103.85, 1.3))
+        pred = _batch_landed(Batch("update", [(feature, {"name": ("n1", "n2")})]), "L", {"f1"})
+        seen = []
+
+        def run(js):
+            seen.append(js)
+            if len(seen) == 1:
+                return {"aborted": None, "httpStatus": 429}
+            return self._target_read_result(
+                "L",
+                markers=[live_marker("f1", name="n3")],
+            )
+
+        t._run = run
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t.write([1, 2], "L", 1, {}, landed=pred)
+        self.assertEqual(len(seen), 2)
+
+    def test_reconcile_update_pending_value_replays(self):
+        t = self._transport()
+        feature = Feature(id="f1", name="n2", description="d", point=(103.85, 1.3))
+        pred = _batch_landed(Batch("update", [(feature, {"name": ("n1", "n2")})]), "L", {"f1"})
+        seen = []
+
+        def run(js):
+            seen.append(js)
+            if len(seen) == 1:
+                return {"aborted": None, "httpStatus": 429}
+            if len(seen) == 2:
+                return self._target_read_result(
+                    "L",
+                    markers=[live_marker("f1", name="n1")],
+                )
+            return {"aborted": None, "httpStatus": 200, "body": "ok"}
+
+        t._run = run
+        with mock.patch("erpmap.sync.time.sleep"):
+            result = t.write([1, 2], "L", 1, {}, landed=pred)
+        self.assertEqual(result["httpStatus"], 200)
+        self.assertNotIn("reconciled", result)
+        self.assertEqual(len(seen), 3)
+
+    def test_reconcile_style_divergent_icon_stops(self):
+        t = self._transport()
+        icon = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
+        pred = _batch_landed(Batch("style", [("f1", icon)]), "L", {"f1"})
+        seen = []
+        divergent = self._target_read_result("L", markers=[live_marker("f1")])
+        divergent["layers"][0]["icons"] = {"f1": {"len": 4, "sha": "1" * 64, "anchor": [0, 0], "scale": 1.0}}
+
+        def run(js):
+            seen.append(js)
+            if len(seen) == 1:
+                return {"aborted": None, "httpStatus": 429}
+            return divergent
+
+        t._run = run
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t.write([1, 2], "L", 1, {}, landed=pred)
+        self.assertEqual(len(seen), 2)
+
+    def test_write_fills_attr_pins(self):
+        t = self._transport()
+        seen = []
+
+        def run(js):
+            seen.append(js)
+            return {"aborted": None, "httpStatus": 200, "body": "ok"}
+
+        t._run = run
+        t.write([1], "L", 0, {}, expect_attrs={"f1": [["str:key", "old"]]})
+        self.assertIn('"f1": [["str:key", "old"]]', seen[0])
 
     def test_write_fills_name_and_inventory_gates(self):
         t = self._transport()
@@ -1913,6 +1988,7 @@ class RunApplyTests(unittest.TestCase):
                 landed=None,
                 expect_names=None,
                 expect_inventory=None,
+                expect_attrs=None,
             ):
                 self.write_calls.append(
                     {
@@ -1920,6 +1996,7 @@ class RunApplyTests(unittest.TestCase):
                         "expect_protected": expect_protected,
                         "inventory": expect_inventory,
                         "landed": landed,
+                        "expect_attrs": expect_attrs,
                     }
                 )
                 if self._writes:
@@ -1991,6 +2068,28 @@ class RunApplyTests(unittest.TestCase):
             code = run_apply(self.args(), transport, [self.feature()])
         self.assertEqual(code, 1)
         self.assertIn("drifted", err.getvalue())
+
+    def test_update_batch_pins_pre_write_attr_values(self):
+        initial = make_model(
+            [
+                target_layer(markers=[live_marker("f1", name="old", description="D", geo=point_geo(1.3, 103.85))]),
+                protected_layer(),
+            ]
+        )
+        feature = Feature(id="f1", name="new", description="D", point=(103.85, 1.3))
+        updated = make_model(
+            [
+                target_layer(markers=[live_marker("f1", name="new", description="D", geo=point_geo(1.3, 103.85))]),
+                protected_layer(),
+            ]
+        )
+        transport = self.transport([initial, updated, updated])
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = run_apply(self.args(), transport, [feature])
+        self.assertEqual(code, 0)
+        call = transport.write_calls[0]
+        self.assertEqual(call["expect_attrs"], {"f1": [[NAME_KEY, "old"]]})
+        self.assertIsNotNone(call["landed"])
 
 
 class RunDeleteLayersTests(unittest.TestCase):
@@ -2202,22 +2301,48 @@ class EmbeddedJsGuardTests(unittest.TestCase):
     def test_write_js_rejects_markers_without_id(self):
         self.assertIn("marker without id", WRITE_JS)
 
+    def test_write_js_pins_update_attr_values(self):
+        self.assertIn("EXPECT_ATTRS", WRITE_JS)
+        self.assertIn("pinned marker missing", WRITE_JS)
+        self.assertIn("pinned attribute drifted", WRITE_JS)
+
 
 class BatchLandedTests(unittest.TestCase):
     def feature(self, fid, name=None):
         return Feature(id=fid, name=name or fid, description="d", point=(103.85, 1.3))
 
-    def test_add_landed_requires_exact_id_set(self):
-        pred = _batch_landed(Batch("add", [self.feature("f1")]), LAYER, set())
-        self.assertTrue(pred(make_model([target_layer(markers=[live_marker("f1")])])))
-        self.assertFalse(pred(make_model([target_layer()])))
-        partial = make_model([target_layer(markers=[live_marker("f1"), live_marker("other")])])
-        self.assertFalse(pred(partial))
+    def marker_for(self, feature, **overrides):
+        values = {
+            "name": feature.name,
+            "description": feature.description,
+            "rate": feature.rate,
+            "geo": point_geo(1.3, 103.85),
+        }
+        values.update(overrides)
+        return live_marker(feature.id, **values)
 
-    def test_delete_landed_requires_ids_gone(self):
-        pred = _batch_landed(Batch("delete", ["f1"]), LAYER, {"f1", "keep"})
-        self.assertTrue(pred(make_model([target_layer(markers=[live_marker("keep")])])))
-        self.assertFalse(pred(make_model([target_layer(markers=[live_marker("f1"), live_marker("keep")])])))
+    def test_add_landed_is_three_way(self):
+        f1 = self.feature("f1")
+        pred = _batch_landed(Batch("add", [f1]), LAYER, set())
+        self.assertTrue(pred(make_model([target_layer(markers=[self.marker_for(f1)])])))
+        self.assertFalse(pred(make_model([target_layer()])))
+        diverged = make_model([target_layer(markers=[live_marker("f1", name="someone-else")])])
+        self.assertIsNone(pred(diverged))
+        extra = make_model([target_layer(markers=[self.marker_for(f1), live_marker("extra")])])
+        self.assertIsNone(pred(extra))
+        f2 = self.feature("f2")
+        pred2 = _batch_landed(Batch("add", [f1, f2]), LAYER, set())
+        partial = make_model([target_layer(markers=[self.marker_for(f1)])])
+        self.assertIsNone(pred2(partial))
+
+    def test_delete_landed_is_three_way(self):
+        pred = _batch_landed(Batch("delete", ["f1", "f2"]), LAYER, {"f1", "f2", "keep"})
+        all_gone = make_model([target_layer(markers=[live_marker("keep")])])
+        self.assertTrue(pred(all_gone))
+        all_present = make_model([target_layer(markers=[live_marker("f1"), live_marker("f2"), live_marker("keep")])])
+        self.assertFalse(pred(all_present))
+        mixed = make_model([target_layer(markers=[live_marker("f2"), live_marker("keep")])])
+        self.assertIsNone(pred(mixed))
 
     def test_update_landed_is_three_way(self):
         pred = _batch_landed(Batch("update", [(self.feature("f1", name="n2"), {"name": ("n1", "n2")})]), LAYER, {"f1"})
@@ -2225,31 +2350,54 @@ class BatchLandedTests(unittest.TestCase):
         self.assertTrue(pred(applied))
         pending = make_model([target_layer(markers=[live_marker("f1", name="n1")])])
         self.assertFalse(pred(pending))
+        diverged = make_model([target_layer(markers=[live_marker("f1", name="n3")])])
+        self.assertIsNone(pred(diverged))
         self.assertIsNone(pred(make_model([target_layer()])))
+        multi = _batch_landed(
+            Batch("update", [(self.feature("f1"), {"name": ("n1", "n2"), "description": ("d1", "d2")})]),
+            LAYER,
+            {"f1"},
+        )
+        mixed = make_model([target_layer(markers=[live_marker("f1", name="n2", description="d1")])])
+        self.assertIsNone(multi(mixed))
 
-    def test_style_landed_checks_icon_shape(self):
+    def test_style_landed_is_three_way(self):
         icon = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
-        pred = _batch_landed(Batch("style", [("f1", icon)]), LAYER, {"f1"})
-        styled = make_model(
+        old_icon = {"len": 4, "sha": "0" * 64, "anchor": [0, 0], "scale": 1.0}
+        pred = _batch_landed(Batch("style", [("f1", icon)]), LAYER, {"f1"}, pre_icons={"f1": old_icon})
+        intended = make_model(
+            [target_layer(icons={"f1": {"len": len(icon.b64), "sha": icon.sha256, "anchor": [0, 0], "scale": 1.0}})]
+        )
+        self.assertTrue(pred(intended))
+        pending = make_model([target_layer(icons={"f1": dict(old_icon)})])
+        self.assertFalse(pred(pending))
+        diverged = make_model([target_layer(icons={"f1": {"len": 4, "sha": "1" * 64, "anchor": [0, 0], "scale": 1.0}})])
+        self.assertIsNone(pred(diverged))
+        self.assertIsNone(pred(make_model([target_layer()])))
+        pred_nopre = _batch_landed(Batch("style", [("f1", icon)]), LAYER, {"f1"})
+        self.assertFalse(pred_nopre(make_model([target_layer()])))
+
+    def test_style_mixed_states_are_indeterminate(self):
+        icon1 = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
+        icon2 = IconSpec(b64=base64.b64encode(FAKE_PNG_128).decode(), anchor=(0, 0), scale=1.0, source="y.png")
+        old = {"len": 4, "sha": "0" * 64, "anchor": [0, 0], "scale": 1.0}
+        pred = _batch_landed(
+            Batch("style", [("f1", icon1), ("f2", icon2)]),
+            LAYER,
+            {"f1", "f2"},
+            pre_icons={"f1": old, "f2": old},
+        )
+        mixed = make_model(
             [
                 target_layer(
                     icons={
-                        "f1": {
-                            "len": len(icon.b64),
-                            "sha": icon.sha256,
-                            "anchor": [0, 0],
-                            "scale": 1.0,
-                        }
+                        "f1": {"len": len(icon1.b64), "sha": icon1.sha256, "anchor": [0, 0], "scale": 1.0},
+                        "f2": dict(old),
                     }
                 )
             ]
         )
-        self.assertTrue(pred(styled))
-        self.assertFalse(pred(make_model([target_layer()])))
-        wrong_scale = make_model(
-            [target_layer(icons={"f1": {"len": len(icon.b64), "sha": icon.sha256, "anchor": [0, 0], "scale": 0.5}})]
-        )
-        self.assertFalse(pred(wrong_scale))
+        self.assertIsNone(pred(mixed))
 
     def test_unknown_op_raises(self):
         with self.assertRaises(SyncError):
