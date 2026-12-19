@@ -829,6 +829,9 @@ class RunWireTestTests(unittest.TestCase):
                 landed=None,
                 expect_names=None,
                 expect_inventory=None,
+                expect_attrs=None,
+                expect_icons=None,
+                expect_marker_ids=None,
             ):
                 self.write_calls.append({"expect_target": expect_target, "expect_protected": expect_protected})
                 return self._writes.pop(0)
@@ -864,7 +867,7 @@ class RunWireTestTests(unittest.TestCase):
             live_marker(
                 self.POINT_ID,
                 name="SYNC-WT-PT-SINGLE",
-                description="d",
+                description="erpmap-sync wire-test point - safe to delete",
                 geo=point_geo(1.301, 103.849),
             )
         ]
@@ -1807,6 +1810,30 @@ class WriteBackoffTests(unittest.TestCase):
             t.write([1, 2], "L", 1, {}, landed=pred)
         self.assertEqual(len(seen), 2)
 
+    def test_reconcile_style_pending_icon_replays(self):
+        t = self._transport()
+        icon = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
+        old_icon = {"len": 4, "sha": "0" * 64, "anchor": [0, 0], "scale": 1.0}
+        pred = _batch_landed(Batch("style", [("f1", icon)]), "L", {"f1"}, pre_icons={"f1": old_icon})
+        seen = []
+
+        def run(js):
+            seen.append(js)
+            if len(seen) == 1:
+                return {"aborted": None, "httpStatus": 429}
+            if len(seen) == 2:
+                read = self._target_read_result("L", markers=[live_marker("f1")])
+                read["layers"][0]["icons"] = {"f1": dict(old_icon)}
+                return read
+            return {"aborted": None, "httpStatus": 200, "body": "ok"}
+
+        t._run = run
+        with mock.patch("erpmap.sync.time.sleep"):
+            result = t.write([1, 2], "L", 1, {}, landed=pred)
+        self.assertEqual(result["httpStatus"], 200)
+        self.assertNotIn("reconciled", result)
+        self.assertEqual(len(seen), 3)
+
     def test_write_fills_attr_pins(self):
         t = self._transport()
         seen = []
@@ -1989,6 +2016,8 @@ class RunApplyTests(unittest.TestCase):
                 expect_names=None,
                 expect_inventory=None,
                 expect_attrs=None,
+                expect_icons=None,
+                expect_marker_ids=None,
             ):
                 self.write_calls.append(
                     {
@@ -1997,6 +2026,8 @@ class RunApplyTests(unittest.TestCase):
                         "inventory": expect_inventory,
                         "landed": landed,
                         "expect_attrs": expect_attrs,
+                        "expect_icons": expect_icons,
+                        "expect_marker_ids": expect_marker_ids,
                     }
                 )
                 if self._writes:
@@ -2089,7 +2120,39 @@ class RunApplyTests(unittest.TestCase):
         self.assertEqual(code, 0)
         call = transport.write_calls[0]
         self.assertEqual(call["expect_attrs"], {"f1": [[NAME_KEY, "old"]]})
+        self.assertEqual(call["expect_marker_ids"], ["f1"])
         self.assertIsNotNone(call["landed"])
+
+    def test_style_batch_pins_pre_write_icons(self):
+        icon = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
+        old_sha = "0" * 64
+        initial = make_model(
+            [
+                target_layer(
+                    markers=[live_marker("f1", name="f1", description="d", geo=point_geo(1.3, 103.85))],
+                    icons={"f1": {"len": 4, "sha": old_sha, "anchor": [0, 0], "scale": 1.0}},
+                ),
+                protected_layer(),
+            ]
+        )
+        feature = Feature(id="f1", name="f1", description="d", point=(103.85, 1.3), icon=icon)
+        after_style = make_model(
+            [
+                target_layer(
+                    markers=[live_marker("f1", name="f1", description="d", geo=point_geo(1.3, 103.85))],
+                    icons={"f1": {"len": len(icon.b64), "sha": icon.sha256, "anchor": [0, 0], "scale": 1.0}},
+                ),
+                protected_layer(),
+            ]
+        )
+        transport = self.transport([initial, after_style, after_style])
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = run_apply(self.args(), transport, [feature])
+        self.assertEqual(code, 0)
+        call = transport.write_calls[0]
+        self.assertEqual(call["expect_icons"], {"f1": {"sha": old_sha, "anchor": [0, 0], "scale": 1.0}})
+        self.assertEqual(call["expect_marker_ids"], ["f1"])
+        self.assertIsNone(call["expect_attrs"])
 
 
 class RunDeleteLayersTests(unittest.TestCase):
@@ -2306,6 +2369,12 @@ class EmbeddedJsGuardTests(unittest.TestCase):
         self.assertIn("pinned marker missing", WRITE_JS)
         self.assertIn("pinned attribute drifted", WRITE_JS)
 
+    def test_write_js_pins_icons_and_marker_ids(self):
+        self.assertIn("EXPECT_ICONS", WRITE_JS)
+        self.assertIn("pinned icon drifted", WRITE_JS)
+        self.assertIn("EXPECT_MARKER_IDS", WRITE_JS)
+        self.assertIn("target marker id set drifted", WRITE_JS)
+
 
 class BatchLandedTests(unittest.TestCase):
     def feature(self, fid, name=None):
@@ -2335,6 +2404,14 @@ class BatchLandedTests(unittest.TestCase):
         partial = make_model([target_layer(markers=[self.marker_for(f1)])])
         self.assertIsNone(pred2(partial))
 
+    def test_add_landed_unrelated_id_drift_is_indeterminate(self):
+        f1 = self.feature("f1")
+        pred = _batch_landed(Batch("add", [f1]), LAYER, {"keep"})
+        self.assertTrue(pred(make_model([target_layer(markers=[live_marker("keep"), self.marker_for(f1)])])))
+        self.assertFalse(pred(make_model([target_layer(markers=[live_marker("keep")])])))
+        self.assertIsNone(pred(make_model([target_layer()])))
+        self.assertIsNone(pred(make_model([target_layer(markers=[live_marker("extra")])])))
+
     def test_delete_landed_is_three_way(self):
         pred = _batch_landed(Batch("delete", ["f1", "f2"]), LAYER, {"f1", "f2", "keep"})
         all_gone = make_model([target_layer(markers=[live_marker("keep")])])
@@ -2343,6 +2420,14 @@ class BatchLandedTests(unittest.TestCase):
         self.assertFalse(pred(all_present))
         mixed = make_model([target_layer(markers=[live_marker("f2"), live_marker("keep")])])
         self.assertIsNone(pred(mixed))
+
+    def test_delete_landed_unrelated_id_drift_is_indeterminate(self):
+        pred = _batch_landed(Batch("delete", ["f1"]), LAYER, {"f1", "keep"})
+        self.assertTrue(pred(make_model([target_layer(markers=[live_marker("keep")])])))
+        self.assertFalse(pred(make_model([target_layer(markers=[live_marker("f1"), live_marker("keep")])])))
+        self.assertIsNone(pred(make_model([target_layer(markers=[live_marker("f2")])])))
+        substituted = make_model([target_layer(markers=[live_marker("f1"), live_marker("keep"), live_marker("extra")])])
+        self.assertIsNone(pred(substituted))
 
     def test_update_landed_is_three_way(self):
         pred = _batch_landed(Batch("update", [(self.feature("f1", name="n2"), {"name": ("n1", "n2")})]), LAYER, {"f1"})
@@ -2364,18 +2449,29 @@ class BatchLandedTests(unittest.TestCase):
     def test_style_landed_is_three_way(self):
         icon = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
         old_icon = {"len": 4, "sha": "0" * 64, "anchor": [0, 0], "scale": 1.0}
+        markers = [live_marker("f1")]
         pred = _batch_landed(Batch("style", [("f1", icon)]), LAYER, {"f1"}, pre_icons={"f1": old_icon})
         intended = make_model(
-            [target_layer(icons={"f1": {"len": len(icon.b64), "sha": icon.sha256, "anchor": [0, 0], "scale": 1.0}})]
+            [
+                target_layer(
+                    markers=markers,
+                    icons={"f1": {"len": len(icon.b64), "sha": icon.sha256, "anchor": [0, 0], "scale": 1.0}},
+                )
+            ]
         )
         self.assertTrue(pred(intended))
-        pending = make_model([target_layer(icons={"f1": dict(old_icon)})])
+        pending = make_model([target_layer(markers=markers, icons={"f1": dict(old_icon)})])
         self.assertFalse(pred(pending))
-        diverged = make_model([target_layer(icons={"f1": {"len": 4, "sha": "1" * 64, "anchor": [0, 0], "scale": 1.0}})])
+        diverged = make_model(
+            [target_layer(markers=markers, icons={"f1": {"len": 4, "sha": "1" * 64, "anchor": [0, 0], "scale": 1.0}})]
+        )
         self.assertIsNone(pred(diverged))
-        self.assertIsNone(pred(make_model([target_layer()])))
+        icon_removed = make_model([target_layer(markers=markers)])
+        self.assertIsNone(pred(icon_removed))
         pred_nopre = _batch_landed(Batch("style", [("f1", icon)]), LAYER, {"f1"})
-        self.assertFalse(pred_nopre(make_model([target_layer()])))
+        self.assertFalse(pred_nopre(make_model([target_layer(markers=markers)])))
+        id_drift = make_model([target_layer(markers=[live_marker("other")])])
+        self.assertIsNone(pred(id_drift))
 
     def test_style_mixed_states_are_indeterminate(self):
         icon1 = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
@@ -2390,10 +2486,11 @@ class BatchLandedTests(unittest.TestCase):
         mixed = make_model(
             [
                 target_layer(
+                    markers=[live_marker("f1"), live_marker("f2")],
                     icons={
                         "f1": {"len": len(icon1.b64), "sha": icon1.sha256, "anchor": [0, 0], "scale": 1.0},
                         "f2": dict(old),
-                    }
+                    },
                 )
             ]
         )
@@ -2439,6 +2536,112 @@ if (failed) process.exit(1);
     def test_embedded_js_guards_marker_array_shape(self):
         self.assertEqual(READ_JS.count("Array.isArray(mk)"), 2)
         self.assertEqual(WRITE_JS.count("Array.isArray(mk)"), 1)
+
+    def test_attr_pins_normalize_absent_values(self):
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        fn = re.search(r"const attrPinsHold = \(tl\) => \{[\s\S]*?\n  \};", WRITE_JS)
+        self.assertIsNotNone(fn)
+        script = (
+            """
+const mk = (fid, attrs) => {
+  const m = new Array(12).fill(null);
+  m[0] = fid;
+  if (attrs !== undefined) m[11] = attrs;
+  return m;
+};
+const at = (key, val) => {
+  const a = new Array(10).fill(null);
+  a[4] = val;
+  a[9] = key;
+  return a;
+};
+const EXPECT_ATTRS = { f1: [["k1", "old"]], f2: [["k2", null]], f3: [["k3", "x"]], f4: [["k4", "y"]] };
+"""
+            + fn.group(0)
+            + """
+const okF1 = mk("f1", [at("k1", "old")]);
+const okF2 = mk("f2", []);
+const okF3 = mk("f3", [at("k3", "x")]);
+const okF4 = mk("f4", [at("k4", "y")]);
+const cases = [
+  [[okF1, okF2, okF3, okF4], null],
+  [[okF1, mk("f2", [at("k2", "present")]), okF3, okF4], "err"],
+  [[okF1, okF2, mk("f3", []), okF4], "err"],
+  [[okF1, okF2, mk("f3", [at("k3", "z")]), okF4], "err"],
+  [[okF2, okF3, okF4], "err"],
+];
+let failed = 0;
+for (const [i, [slot, want]] of cases.entries()) {
+  const layer = new Array(18).fill(null);
+  layer[17] = slot;
+  const got = attrPinsHold(layer);
+  if (want === null ? got !== null : !(typeof got === "string" && got.length > 0)) {
+    failed++;
+    console.error("FAIL case " + i + " got=" + JSON.stringify(got));
+  }
+}
+if (failed) process.exit(1);
+"""
+        )
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+
+    def test_icon_pins_execute_under_node(self):
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        hex_fn = re.search(r"const hexOf = \(buf\) =>[^;]+;", WRITE_JS)
+        icon_fn = re.search(r"const iconPinsHold = async \(tl\) => \{[\s\S]*?\n  \};", WRITE_JS)
+        self.assertIsNotNone(hex_fn)
+        self.assertIsNotNone(icon_fn)
+        script = (
+            "let EXPECT_ICONS = {};\n"
+            + hex_fn.group(0)
+            + "\n"
+            + icon_fn.group(0)
+            + """
+const enc = (s) => new TextEncoder().encode(s);
+const shaOf = async (s) => hexOf(await crypto.subtle.digest("SHA-256", enc(s)));
+const iconEntry = (fid, b64, anchor, scale) => [fid, [null,null,null,null,null,null,null,null,null,b64,anchor,scale]];
+const iconLayer = (entries) => {
+  const layer = new Array(18).fill(null);
+  layer[17] = [["f2"]];
+  if (entries) {
+    const kk = [null, entries];
+    const v = new Array(18).fill(null);
+    v[0] = 6;
+    v[17] = kk;
+    const st = new Array(17).fill(null);
+    st[16] = [v];
+    layer[6] = st;
+  }
+  return layer;
+};
+(async () => {
+  const shaQujd = await shaOf("QUJD");
+  const checks = [
+    [{ f2: { sha: null, anchor: null, scale: null } }, iconLayer(null), null],
+    [{ f2: { sha: shaQujd, anchor: [0, 0], scale: 1 } }, iconLayer([iconEntry("f2", "QUJD", [0, 0], 1)]), null],
+    [{ f2: { sha: "0".repeat(64), anchor: [0, 0], scale: 1 } }, iconLayer([iconEntry("f2", "QUJD", [0, 0], 1)]), "err"],
+    [{ f2: { sha: null, anchor: null, scale: null } }, iconLayer([iconEntry("f2", "QUJD", [0, 0], 1)]), "err"],
+    [{ f2: { sha: shaQujd, anchor: [1, 1], scale: 1 } }, iconLayer([iconEntry("f2", "QUJD", [0, 0], 1)]), "err"],
+    [{ f2: { sha: shaQujd, anchor: [0, 0], scale: 0.5 } }, iconLayer([iconEntry("f2", "QUJD", [0, 0], 1)]), "err"],
+  ];
+  let failed = 0;
+  for (const [i, [pins, layer, want]] of checks.entries()) {
+    EXPECT_ICONS = pins;
+    const got = await iconPinsHold(layer);
+    if (want === null ? got !== null : !(typeof got === "string" && got.length > 0)) {
+      failed++;
+      console.error("FAIL case " + i + " got=" + JSON.stringify(got));
+    }
+  }
+  if (failed) process.exit(1);
+})();
+"""
+        )
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
 
     def test_read_js_rejects_non_list_marker_slot(self):
         self.assertIn("marker slot (17) is not a list", READ_JS)

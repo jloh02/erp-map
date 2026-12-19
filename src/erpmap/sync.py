@@ -588,6 +588,12 @@ def _icon_matches(live: dict | None, sha, anchor, scale) -> bool:
     return type(live_scale) in (int, float) and abs(float(live_scale) - scale) <= 1e-9
 
 
+def _icon_pin(live_icon: dict | None) -> dict:
+    if live_icon is None:
+        return {"sha": None, "anchor": None, "scale": None}
+    return {"sha": live_icon.get("sha"), "anchor": live_icon.get("anchor"), "scale": live_icon.get("scale")}
+
+
 def _marker_content_matches(marker: dict, feature: Feature) -> bool:
     if marker.get("name") != feature.name or marker.get("description") != feature.description:
         return False
@@ -602,17 +608,14 @@ def _batch_landed(batch: Batch, layer_id: str, expected_ids: set, pre_icons: dic
 
         def add_landed(after: LiveModel):
             markers = {m["id"]: m for m in (after.target(layer_id) or {}).get("markers", [])}
-            if set(markers) - set(expected_ids) - set(new_features):
-                return None
-            missing = [fid for fid in new_features if fid not in markers]
-            if len(missing) == len(new_features):
+            if set(markers) == set(expected_ids) | set(new_features):
+                for fid, feature in new_features.items():
+                    if not _marker_content_matches(markers[fid], feature):
+                        return None
+                return True
+            if set(markers) == set(expected_ids):
                 return False
-            if missing:
-                return None
-            for fid, feature in new_features.items():
-                if not _marker_content_matches(markers[fid], feature):
-                    return None
-            return True
+            return None
 
         return add_landed
     if batch.op == "delete":
@@ -620,10 +623,9 @@ def _batch_landed(batch: Batch, layer_id: str, expected_ids: set, pre_icons: dic
 
         def delete_landed(after: LiveModel):
             markers = {m["id"] for m in (after.target(layer_id) or {}).get("markers", [])}
-            remaining = [fid for fid in gone if fid in markers]
-            if not remaining:
+            if set(markers) == set(expected_ids) - gone:
                 return True
-            if len(remaining) == len(gone):
+            if set(markers) == set(expected_ids):
                 return False
             return None
 
@@ -658,7 +660,10 @@ def _batch_landed(batch: Batch, layer_id: str, expected_ids: set, pre_icons: dic
     if batch.op == "style":
 
         def styles_landed(after: LiveModel):
-            icons = (after.target(layer_id) or {}).get("icons", {})
+            target = after.target(layer_id) or {}
+            if {m["id"] for m in target.get("markers", [])} != set(expected_ids):
+                return None
+            icons = target.get("icons", {})
             states = []
             for feature_id, icon in batch.items:
                 live = icons.get(feature_id)
@@ -901,6 +906,7 @@ WRITE_JS = r"""
   const EXPECT_TARGET = __EXPECT_TARGET__, EXPECT_PROTECTED = __EXPECT_PROTECTED__;
   const EXPECT_NAMES = __EXPECT_NAMES__, EXPECT_INVENTORY = __EXPECT_INVENTORY__;
   const EXPECT_ATTRS = __EXPECT_ATTRS__;
+  const EXPECT_ICONS = __EXPECT_ICONS__, EXPECT_MARKER_IDS = __EXPECT_MARKER_IDS__;
   let resp;
   try {
     resp = await fetch("/maps/d/u/0/edit?mid=" + encodeURIComponent(MID), { credentials: "include" });
@@ -950,6 +956,47 @@ WRITE_JS = r"""
     }
     return true;
   };
+  const hexOf = (buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const attrPinsHold = (tl) => {
+    for (const fid of Object.keys(EXPECT_ATTRS || {})) {
+      const pmk = (tl[17] || []).find((m) => Array.isArray(m) && m[0] === fid);
+      if (!pmk) return "pinned marker missing: " + fid;
+      const pattrs = Array.isArray(pmk[11]) ? pmk[11] : [];
+      for (const pin of EXPECT_ATTRS[fid]) {
+        const pa = pattrs.find((x) => Array.isArray(x) && x[9] === pin[0]);
+        const val = pa && pa[4] !== undefined ? pa[4] : null;
+        if (val !== pin[1]) return "pinned attribute drifted: " + pin[0] + " on " + fid;
+      }
+    }
+    return null;
+  };
+  const iconPinsHold = async (tl) => {
+    const st = tl[6];
+    const v = ((st && st[16]) || []).find((x) => Array.isArray(x) && x[0] === 6);
+    const kk = v ? v[17] : undefined;
+    const entries = kk && Array.isArray(kk[1]) ? kk[1] : [];
+    for (const fid of Object.keys(EXPECT_ICONS || {})) {
+      const want = EXPECT_ICONS[fid];
+      const entry = entries.find((e) => Array.isArray(e) && e[0] === fid);
+      const t = entry ? entry[1] || [] : [];
+      let haveSha = null;
+      if (typeof t[9] === "string" && t[9].length > 0) {
+        haveSha = hexOf(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t[9])));
+      }
+      const haveAnchor = t[10] === undefined ? null : t[10];
+      const haveScale = t[11] === undefined ? null : t[11];
+      const wantAnchor = want.anchor === undefined ? null : want.anchor;
+      const wantScale = want.scale === undefined ? null : want.scale;
+      if (
+        haveSha !== want.sha ||
+        JSON.stringify(haveAnchor) !== JSON.stringify(wantAnchor) ||
+        haveScale !== wantScale
+      ) {
+        return "pinned icon drifted: " + fid;
+      }
+    }
+    return null;
+  };
   if (TARGET != null) {
     const tl = layers.find((l) => l[0] === TARGET);
     if (!tl) return JSON.stringify({ aborted: "target layer missing" });
@@ -961,15 +1008,18 @@ WRITE_JS = r"""
       });
     }
     if (!markersHaveIds(tl)) return JSON.stringify({ aborted: "marker without id: target layer" });
-    for (const fid of Object.keys(EXPECT_ATTRS || {})) {
-      const pmk = (tl[17] || []).find((m) => Array.isArray(m) && m[0] === fid);
-      if (!pmk) return JSON.stringify({ aborted: "pinned marker missing: " + fid });
-      const pattrs = pmk[11] || [];
-      for (const pin of EXPECT_ATTRS[fid]) {
-        const pa = pattrs.find((x) => Array.isArray(x) && x[9] === pin[0]) || [];
-        if (pa[4] !== pin[1]) {
-          return JSON.stringify({ aborted: "pinned attribute drifted: " + pin[0] + " on " + fid });
-        }
+    const attrErr = attrPinsHold(tl);
+    if (attrErr) return JSON.stringify({ aborted: attrErr });
+    if (EXPECT_ICONS != null) {
+      const iconErr = await iconPinsHold(tl);
+      if (iconErr) return JSON.stringify({ aborted: iconErr });
+    }
+    if (EXPECT_MARKER_IDS != null) {
+      const haveIds = (tl[17] || []).map((m) => (Array.isArray(m) ? m[0] : undefined));
+      const wantIds = EXPECT_MARKER_IDS.slice().sort();
+      const haveSorted = haveIds.slice().sort();
+      if (haveIds.length !== wantIds.length || haveSorted.some((id, i) => id !== wantIds[i])) {
+        return JSON.stringify({ aborted: "target marker id set drifted" });
       }
     }
   }
@@ -1120,6 +1170,8 @@ class BrowserTransport:
         expect_names: dict | None = None,
         expect_inventory: list | None = None,
         expect_attrs: dict | None = None,
+        expect_icons: dict | None = None,
+        expect_marker_ids: list | None = None,
     ) -> dict:
         js = self._fill(
             WRITE_JS,
@@ -1131,6 +1183,8 @@ class BrowserTransport:
             expect_names=expect_names,
             expect_inventory=expect_inventory,
             expect_attrs=expect_attrs,
+            expect_icons=expect_icons,
+            expect_marker_ids=expect_marker_ids,
         )
         delay = WRITE_RETRY_BASE_DELAY
         for attempt in range(WRITE_MAX_RETRIES + 1):
@@ -1644,26 +1698,32 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
 
     batches = build_batches(plan, args.batch_size)
     attr_keys = {"name": NAME_KEY, "description": DESCRIPTION_KEY, "rate": RATE_KEY}
+    pre_icons = live.get("icons", {})
     for index, batch in enumerate(batches, 1):
         expect_target = len(expected_ids)
         wire = batch_request(args.map_id, model.proto, args.layer, batch)
         wire_bytes = len(json.dumps(wire))
         print(f"batch {index}/{len(batches)}: {batch.op} x{len(batch.items)} ({wire_bytes} bytes on the wire)")
         expect_attrs = None
+        expect_icons = None
         if batch.op == "update":
             expect_attrs = {
                 feature.id: [[attr_keys[attr], old] for attr, (old, _new) in changes.items()]
                 for feature, changes in batch.items
             }
+        elif batch.op == "style":
+            expect_icons = {feature_id: _icon_pin(pre_icons.get(feature_id)) for feature_id, _icon in batch.items}
         result = transport.write(
             wire,
             args.layer,
             expect_target,
             protect_counts,
-            landed=_batch_landed(batch, args.layer, expected_ids, pre_icons=live.get("icons", {})),
+            landed=_batch_landed(batch, args.layer, expected_ids, pre_icons=pre_icons),
             expect_inventory=sorted(model.layers),
             expect_names=pre_names,
             expect_attrs=expect_attrs,
+            expect_icons=expect_icons,
+            expect_marker_ids=sorted(expected_ids),
         )
         if result.get("httpStatus") != 200:
             print(
@@ -1815,9 +1875,14 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
     created_ids = [f.id for f in features]
     created_id_set = set(created_ids)
 
+    features_by_id = {f.id: f for f in features}
+
     def action_landed(after: LiveModel):
-        markers = {m["id"] for m in (after.target(args.layer) or {}).get("markers", [])}
-        if markers == created_id_set:
+        markers = {m["id"]: m for m in (after.target(args.layer) or {}).get("markers", [])}
+        if set(markers) == created_id_set:
+            for fid, feature in features_by_id.items():
+                if not _marker_content_matches(markers[fid], feature):
+                    return None
             return True
         if not markers:
             return False
@@ -1838,6 +1903,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
                 landed=action_landed,
                 expect_inventory=sorted(model.layers),
                 expect_names=pre_names,
+                expect_marker_ids=[],
             )
         except SyncError as error:
             print(f"stage {label}: WRITE GATE ABORT - {error}", file=sys.stderr)
@@ -1864,6 +1930,10 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
             missing = [fid for fid in created_ids if fid not in markers_after]
             if missing:
                 stage_problems.append(f"features missing after {label}: {', '.join(missing)}")
+            for fid, feature in features_by_id.items():
+                marker = markers_after.get(fid)
+                if marker is not None and not _marker_content_matches(marker, feature):
+                    stage_problems.append(f"feature {fid} content mismatch after {label}")
             stage_problems.extend(_verify_unchanged(after, protect_counts, f"after {label}"))
             stage_problems.extend(_verify_inventory(after, set(model.layers), f"after {label}"))
             stage_problems.extend(_verify_retained_names(after, pre_names, f"after {label}"))
@@ -1926,9 +1996,9 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
 
         def cleanup_landed(after: LiveModel, removed: set = gone):
             markers = {m["id"] for m in (after.target(args.layer) or {}).get("markers", [])}
-            if removed.isdisjoint(markers):
+            if not markers:
                 return True
-            if removed <= markers:
+            if markers == set(removed):
                 return False
             return None
 
@@ -1945,6 +2015,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
                 landed=cleanup_landed,
                 expect_inventory=sorted(model.layers),
                 expect_names=pre_names,
+                expect_marker_ids=sorted(created_ids),
             )
             cleanup_ack_ok, cleanup_detail = parse_mutate_ack(cleanup_result.get("body", ""))
             cleanup_stage_ok = cleanup_result.get("httpStatus") == 200 and (
