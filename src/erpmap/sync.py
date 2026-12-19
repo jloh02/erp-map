@@ -1073,7 +1073,7 @@ class BrowserTransport:
                         "write POST returned HTTP 429; a mutation with no reconciliation predicate cannot be "
                         "replayed safely - inspect the map in plan mode before retrying"
                     )
-                state = self._reconcile_landed(landed, expect_protected)
+                state = self._reconcile_landed(landed, expect_protected, target_layer)
                 if state is True:
                     return {"aborted": None, "httpStatus": 200, "bytes": 0, "body": "", "reconciled": True}
                 if state is False:
@@ -1091,9 +1091,9 @@ class BrowserTransport:
                 )
             return result
 
-    def _reconcile_landed(self, landed: Callable[[LiveModel], bool | None], expect_protected: dict):
+    def _reconcile_landed(self, landed: Callable[[LiveModel], bool | None], expect_protected: dict, target_layer: str):
         try:
-            after = self.read_model(None)
+            after = self.read_model(target_layer)
         except SyncError:
             return None
         try:
@@ -1809,6 +1809,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
 
     current = transport.read_model(args.layer)
     present_ids = []
+    cleanup_attempted = False
     try:
         _require_model(current)
         present_ids = [
@@ -1830,6 +1831,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
             {"stage": "cleanup-delete", "wire": None, "skipped": f"verification failed; inspect ids: {present_ids}"}
         )
     elif present_ids:
+        cleanup_attempted = True
         gone = set(present_ids)
 
         def cleanup_landed(after: LiveModel, removed: set = gone) -> bool:
@@ -1887,7 +1889,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
     except SyncError as error:
         final_errors.append(str(error))
     if (final.target(args.layer) or {}).get("marker_count") != 0:
-        if present_ids and not ok:
+        if present_ids and not ok and not cleanup_attempted:
             final_errors.append(
                 "test layer not empty after run - cleanup skipped, marker(s) left for manual inspection"
             )
@@ -1897,6 +1899,8 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         layer = final.layers.get(protect_id)
         if layer is None or layer.get("marker_count") != count:
             final_errors.append(f"protected layer {protect_id} drifted")
+    final_errors.extend(_verify_inventory(final, set(model.layers), "after wire-test run"))
+    final_errors.extend(_verify_retained_names(final, pre_names, "after wire-test run"))
     verdict = "PASS" if (ok and not final_errors) else "FAIL"
     print(f"wire-test {experiment}: {verdict}" + (f" ({'; '.join(final_errors)})" if final_errors else ""))
     _append_wire_test_note(experiment, verdict, records, final_errors)

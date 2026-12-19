@@ -956,6 +956,36 @@ class RunWireTestTests(unittest.TestCase):
         self.assertEqual(note_mock.call_args[0][1], "FAIL")
         self.assertEqual(transport.write_calls[0]["expect_protected"], {ICON_LAYER: 55})
 
+    def test_final_read_rejects_extra_layer_after_cleanup(self):
+        extra = {"id": "EXTRA", "name": "newcomer", "marker_count": 0, "style_ok": True, "style_icon_count": 0}
+        final_model = make_model([target_layer(), protected_layer(), extra])
+        reads = [self.model([]), self.model(self.marker()), self.model(self.marker()), final_model]
+        writes = [self.ok(), self.ok()]
+        code, transport, note_mock = self.run_probe(reads, writes)
+        self.assertEqual(code, 1)
+        self.assertEqual(note_mock.call_args[0][1], "FAIL")
+        self.assertEqual(len(transport.write_calls), 2)
+
+    def test_cleanup_failure_is_not_labelled_skipped(self):
+        reads = [
+            self.model([]),
+            self.model(self.marker()),
+            self.model(self.marker()),
+            self.model(self.marker()),
+        ]
+        writes = [self.ok(), self.not_ok()]
+        transport = self.transport(reads, writes)
+        args = SimpleNamespace(experiment="point-single", map_id=MID, layer=LAYER, protect=[ICON_LAYER])
+        with (
+            mock.patch("erpmap.sync._append_wire_test_note"),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            code = run_wire_test(args, transport)
+        self.assertEqual(code, 1)
+        self.assertIn("not empty after cleanup", out.getvalue())
+        self.assertNotIn("cleanup skipped", out.getvalue())
+
 
 class BatchingTests(unittest.TestCase):
     def feature(self, fid):
@@ -1653,6 +1683,66 @@ class WriteBackoffTests(unittest.TestCase):
         with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
             t.write([1, 2], None, None, {"KEEP": 4}, landed=lambda after: None)
         self.assertEqual(t._run.call_count, 2)
+
+    def _target_read_result(self, layer_id, markers=(), extra_layers=()):
+        return {
+            "httpStatus": 200,
+            "tokenPresent": True,
+            "mapIdOk": True,
+            "proto": 2,
+            "errors": [],
+            "layers": [
+                {
+                    "id": layer_id,
+                    "name": "Test",
+                    "marker_count": len(markers),
+                    "markers": list(markers),
+                    "icons": {},
+                },
+                *[{"id": lid, "name": nm, "marker_count": mc} for lid, nm, mc in extra_layers],
+            ],
+        }
+
+    def test_reconcile_feature_write_reads_target_details(self):
+        t = self._transport()
+        feature = Feature(id="f1", name="N", description="D", point=(103.85, 1.3))
+        pred = _batch_landed(Batch("add", [feature]), "L", set())
+        marker = {"id": "f1", "slots": 12, "name": "N", "description": "D", "rate": None, "geo": None}
+        seen = []
+
+        def run(js):
+            seen.append(js)
+            if len(seen) == 1:
+                return {"aborted": None, "httpStatus": 429}
+            return self._target_read_result("L", markers=[marker], extra_layers=[("KEEP", "k", 4)])
+
+        t._run = run
+        with mock.patch("erpmap.sync.time.sleep"):
+            result = t.write([1, 2], "L", 1, {"KEEP": 4}, landed=pred)
+        self.assertTrue(result["reconciled"])
+        self.assertIn('TARGET = "L"', seen[1])
+
+    def test_reconcile_feature_write_unlanded_add_replays(self):
+        t = self._transport()
+        feature = Feature(id="f1", name="N", description="D", point=(103.85, 1.3))
+        pred = _batch_landed(Batch("add", [feature]), "L", set())
+        seen = []
+
+        def run(js):
+            seen.append(js)
+            if len(seen) == 1:
+                return {"aborted": None, "httpStatus": 429}
+            if len(seen) == 2:
+                return self._target_read_result("L")
+            return {"aborted": None, "httpStatus": 200, "body": "ok"}
+
+        t._run = run
+        with mock.patch("erpmap.sync.time.sleep"):
+            result = t.write([1, 2], "L", 0, {}, landed=pred)
+        self.assertEqual(result["httpStatus"], 200)
+        self.assertNotIn("reconciled", result)
+        self.assertIn('TARGET = "L"', seen[1])
+        self.assertEqual(len(seen), 3)
 
     def test_write_fills_name_and_inventory_gates(self):
         t = self._transport()
