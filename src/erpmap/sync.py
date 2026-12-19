@@ -1887,7 +1887,12 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
     except SyncError as error:
         final_errors.append(str(error))
     if (final.target(args.layer) or {}).get("marker_count") != 0:
-        final_errors.append("test layer not empty after cleanup")
+        if present_ids and not ok:
+            final_errors.append(
+                "test layer not empty after run - cleanup skipped, marker(s) left for manual inspection"
+            )
+        else:
+            final_errors.append("test layer not empty after cleanup")
     for protect_id, count in protect_counts.items():
         layer = final.layers.get(protect_id)
         if layer is None or layer.get("marker_count") != count:
