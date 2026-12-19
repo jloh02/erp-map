@@ -1,0 +1,125 @@
+name: Live preview map
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: live-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  live-map:
+    if: github.event.action != 'closed'
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Regenerate preview KML
+        run: erp-preview-map > /dev/null
+      - name: Read ledger
+        id: ledger
+        run: |
+          mid=""
+          if git fetch origin preview-ledger/pr-${{ github.event.pull_request.number }} 2>/dev/null; then
+            mid=$(git show FETCH_HEAD:mid.txt 2>/dev/null || true)
+          fi
+          echo "mid=$mid" >> "$GITHUB_OUTPUT"
+      - name: Create map when ledger is empty
+        id: create
+        if: steps.ledger.outputs.mid == ''
+        run: |
+          osascript -e 'display notification "create-map may need your click: click Create a new map in the My Maps dashboard" with title "erp-map live preview"' || true
+          erpmap --browser create-map --wait-seconds 600 | tee create.json
+          echo "mid=$(python3 -c 'import json; print(json.load(open("create.json"))["map_id"])')" >> "$GITHUB_OUTPUT"
+      - name: Resolve map id
+        id: mid
+        run: echo "mid=${{ steps.create.outputs.mid || steps.ledger.outputs.mid }}" >> "$GITHUB_OUTPUT"
+      - name: Sync map from regenerated KML
+        run: |
+          layer=$(erpmap --browser inspect "${{ steps.mid.outputs.mid }}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["layers"][0]["id"])')
+          erpmap-sync apply --map-id "${{ steps.mid.outputs.mid }}" --layer "$layer" --from-kml examples/all-erp-preview.kml
+      - name: Write ledger
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ledger
+          git rm -rf . --quiet
+          echo "${{ steps.mid.outputs.mid }}" > mid.txt
+          git add mid.txt
+          git commit -m "ledger for PR ${{ github.event.pull_request.number }}"
+          git push --force origin HEAD:preview-ledger/pr-${{ github.event.pull_request.number }}
+      - name: Comment on PR
+        uses: actions/github-script@v7
+        env:
+          MAP_MID: ${{ steps.mid.outputs.mid }}
+        with:
+          script: |
+            const marker = "<!-- erp-live-map -->";
+            const n = context.issue.number;
+            const mid = process.env.MAP_MID;
+            const body = [
+              marker,
+              "**Live preview map for this PR** (refreshed on every push):",
+              "",
+              `https://www.google.com/maps/d/u/0/edit?mid=${mid}`,
+              "",
+            ].join("\n");
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: n,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: n,
+                body,
+              });
+            }
+  trash-map:
+    if: github.event.action == 'closed'
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Read ledger
+        id: ledger
+        run: |
+          mid=""
+          if git fetch origin preview-ledger/pr-${{ github.event.pull_request.number }} 2>/dev/null; then
+            mid=$(git show FETCH_HEAD:mid.txt 2>/dev/null || true)
+          fi
+          echo "mid=$mid" >> "$GITHUB_OUTPUT"
+      - name: Trash the preview map
+        if: steps.ledger.outputs.mid != ''
+        run: |
+          osascript -e 'display notification "trash-map may need your click: choose Move to Trash on the preview map in the My Maps dashboard" with title "erp-map live preview"' || true
+          erpmap --browser trash-map "${{ steps.ledger.outputs.mid }}" --wait-seconds 600
+      - name: Delete ledger branch
+        run: git push origin --delete preview-ledger/pr-${{ github.event.pull_request.number }} || true
