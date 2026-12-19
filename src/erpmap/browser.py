@@ -322,19 +322,20 @@ def _wait_for_card(mid, seconds):
         return False
 
 
-def run_create(tab_id):
+def run_create(tab_id, wait_seconds=None):
     focus_tab(tab_id)
     present = evaluate(tab_id, BUTTON_PRESENT_JS)
     if present != "present":
         raise BrowserTestError("The Create a new map button is missing. Check that the dashboard is signed in.")
     known_mids = set(_editor_mids(_all_tab_urls()))
     known_cards = set(_card_map(tab_id))
+    wait = ASSIST_SECONDS if wait_seconds is None else wait_seconds
     print(
         'Click "Create a new map" in the dashboard tab brought to the front, or in any dashboard tab; '
-        f"waiting up to {ASSIST_SECONDS} seconds while every tab is watched.",
+        f"waiting up to {wait} seconds while every tab is watched.",
         file=sys.stderr,
     )
-    deadline = time.monotonic() + ASSIST_SECONDS
+    deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
         fresh = new_editor_mids(known_mids, _all_tab_urls())
         if fresh:
@@ -354,7 +355,7 @@ def run_create(tab_id):
     )
 
 
-def run_trash(tab_id, mid):
+def run_trash(tab_id, mid, wait_seconds=None):
     focus_tab(tab_id)
     listed = False
     cards = {}
@@ -378,12 +379,13 @@ def run_trash(tab_id, mid):
             "The dashboard card list does not contain the target mid. Reload the dashboard and retry."
         )
     names = "; ".join(f"{m} = {text}" for m, text in cards.items())
+    wait = ASSIST_SECONDS if wait_seconds is None else wait_seconds
     print(
         f"Dashboard cards: {names}. Open the menu of the card whose mid is {mid} and choose Move to Trash; "
-        f"waiting up to {ASSIST_SECONDS} seconds while every dashboard tab is watched.",
+        f"waiting up to {wait} seconds while every dashboard tab is watched.",
         file=sys.stderr,
     )
-    deadline = time.monotonic() + ASSIST_SECONDS
+    deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
         states = _dashboard_states(mid)
         if not states:
@@ -426,16 +428,18 @@ def main():
     field.add_argument("--layer", required=True, type=identifier)
     field.add_argument("--marker", required=True, type=identifier)
     field.add_argument("--text", required=True, help="replacement description text, newlines allowed")
-    phases.add_parser("create-map", help="create a new empty map in the dashboard and print its ID and URL")
+    create = phases.add_parser("create-map", help="create a new empty map in the dashboard and print its ID and URL")
+    create.add_argument("--wait-seconds", type=int, default=None, help="override the assist-click wait window")
     trash = phases.add_parser("trash-map", help="trash one map by ID; a human clicks its menu, the tool verifies")
     trash.add_argument("--map-id", required=True, type=my_maps_id)
+    trash.add_argument("--wait-seconds", type=int, default=None, help="override the assist-click wait window")
     args = cli.parse_args()
 
     try:
         if args.phase == "create-map":
-            state = {"state": "done", "result": run_create(find_dashboard_tab())}
+            state = {"state": "done", "result": run_create(find_dashboard_tab(), args.wait_seconds)}
         elif args.phase == "trash-map":
-            state = {"state": "done", "result": run_trash(find_dashboard_tab(), args.map_id)}
+            state = {"state": "done", "result": run_trash(find_dashboard_tab(), args.map_id, args.wait_seconds)}
         else:
             tab_id = find_tab(args.map_id)
             if args.phase == "inspect":

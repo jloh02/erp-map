@@ -45,7 +45,7 @@ class FakeChrome:
         raise AssertionError("unexpected js: " + js[:80])
 
 
-def run_with(fake, fn, *args, assist=2, corroborate=2):
+def run_with(fake, fn, *args, assist=2, corroborate=2, **kwargs):
     with (
         mock.patch.object(browser, "run_applescript", side_effect=fake.applescript),
         mock.patch.object(browser, "evaluate", side_effect=fake.evaluate),
@@ -53,7 +53,7 @@ def run_with(fake, fn, *args, assist=2, corroborate=2):
         mock.patch.object(browser, "CORROBORATE_SECONDS", corroborate),
         mock.patch("time.sleep"),
     ):
-        return fn(*args)
+        return fn(*args, **kwargs)
 
 
 class CreateFlowTests(unittest.TestCase):
@@ -90,6 +90,11 @@ class CreateFlowTests(unittest.TestCase):
         result = run_with(fake, browser.run_create, "1", corroborate=1)
         self.assertEqual(result["map_id"], NEW)
         self.assertFalse(result["corroborated"])
+
+    def test_wait_seconds_overrides_assist_window(self):
+        fake = FakeChrome({"1": DASH}, {})
+        with self.assertRaisesRegex(browser.BrowserTestError, "No new editor"):
+            run_with(fake, browser.run_create, "1", wait_seconds=0, assist=999)
 
 
 class TrashFlowTests(unittest.TestCase):
