@@ -31,6 +31,7 @@ GITIGNORE_NAMES = {".gitignore"}
 
 MAX_SNIPPET = 100
 PYTHON_DOCSTRING_NODES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+BLOCK_COMMENT_OPEN = "/" + "*"
 
 
 def iter_files(root: Path):
@@ -56,9 +57,15 @@ def check_python(path: Path):
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
     except (tokenize.TokenError, IndentationError, SyntaxError) as error:
         return [(getattr(error, "lineno", 1), "tokenize-error", str(error))]
+    fstring_middle = getattr(tokenize, "FSTRING_MIDDLE", None)
     for token in tokens:
         if token.type == tokenize.COMMENT:
             violations.append((token.start[0], "comment", token.string))
+        elif token.type == tokenize.STRING or token.type == fstring_middle:
+            for offset, line in enumerate(token.string.splitlines()):
+                stripped = line.lstrip()
+                if stripped.startswith("//") or BLOCK_COMMENT_OPEN in stripped:
+                    violations.append((token.start[0] + offset, "string-comment", stripped))
     try:
         tree = ast.parse(source)
     except SyntaxError as error:

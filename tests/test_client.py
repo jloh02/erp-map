@@ -132,8 +132,6 @@ class ClientWriteTests(unittest.TestCase):
 
 
 SNIPPET_HARNESS = r"""
-// Offline harness for the DevTools snippet: stubs fetch/location, runs one
-// write against synthetic editor pages, and prints the captured mutate body.
 const fs = require("fs");
 const [snippetPath, scenarioPath] = process.argv.slice(2);
 const scenario = JSON.parse(fs.readFileSync(scenarioPath, "utf8"));

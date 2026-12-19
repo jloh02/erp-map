@@ -45,8 +45,9 @@ python3 -m erpmap.browser change --map-id MAP_ID \
 erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-kml FILE
 erpmap-sync plan --map-id MAP_ID --layer LAYER_ID --from-joined
 
-# Apply: canary gate, then the diff in batches of at most 25 features,
-# each batch followed by a model re-read asserted against the plan.
+# Apply: canary gate, then the diff in batches of at most 10 features
+# (the mutate server silently acks but drops larger add batches), each batch
+# followed by a model re-read asserted against the plan.
 erpmap-sync apply --map-id MAP_ID --layer LAYER_ID --from-kml FILE --protect ICON_LAYER_ID
 ```
 
@@ -86,6 +87,27 @@ Fetched artefacts and validation reports are cached under `cache/` (regenerable,
 ## All-ERP preview map
 
 [examples/all-erp-preview.kml](../examples/all-erp-preview.kml) previews the product at scale: one [ERP] badge marker (blue-and-white badge, upright "ERP" label, white arrow along the assumed travel direction) per rates-spine gantry with verified geometry, placed at the midpoint of its gantry line, with the rate schedule and position evidence in each placemark. Regenerate it with `erp-preview-map` (deterministic; spine ids without verified geometry are never placed — they go to a local gap report under `notes/research/`, gitignored). Icon bearings are an unverified preview default (travel assumed perpendicular to the transverse gantry line). To preview in Google My Maps, import the KML via **Create map > Import** in a map you own — the import is a separate manual step and nothing here touches a live map.
+
+## Vehicle-class layers
+
+The LTA 1PCU base-rate table publishes one base rate per gantry — the car / taxi / light-goods-vehicle rate (×1.0) — plus a multiplier for every other class: **Motorcycle ×0.5**, **Heavy goods vehicle ×1.5**, **Very heavy goods vehicle ×2.0**. `--vehicle-class` renders every rate at one class (base × that class's factor) and names the class and its multiplier in each description, so a scaled number is never misread as the published base. The four classes, their multipliers and the short aliases (`moto`/`motorbike`, `car`/`pcu`/`taxi`/`lgv`, `hgv`, `vhg`/`bigbus`) live in `src/erpmap/vehicle_classes.py`, which canaries the rates artefact's `vehicle_factors` block — a future PDF that adds, renames or drops a class fails loudly instead of being silently dropped or guessed. Ambiguous terms like `truck`, `lorry` and `bus` are deliberately not aliases: each fits either the heavy or the very-heavy class, and guessing low would understate the charge.
+
+```sh
+# Per-class preview KML. With --vehicle-class and no --out, the KML is written
+# to examples/all-erp-preview-<class>.kml, so the committed car-rate preview is
+# never overwritten; pass --out to choose the path.
+erp-preview-map --vehicle-class motorcycle
+erp-preview-map --vehicle-class hgv --out /tmp/erp-hgv.kml
+
+# One layer per class. With --from-joined --vehicle-class and no --layer, the
+# target layer is derived by name (ERP · Motorcycles, ERP · Cars, ERP · Heavy
+# goods, ERP · Very heavy) and created on apply if missing. plan is the
+# read-only canary; apply is human-gated.
+erpmap-sync plan  --map-id MAP_ID --from-joined --vehicle-class motorcycle
+erpmap-sync apply --map-id MAP_ID --from-joined --vehicle-class motorcycle
+```
+
+With no `--vehicle-class`, every surface renders the car base rate exactly as before; `--vehicle-class` applies to `--from-joined` specs only. Once all four class layers are in place, `erpmap-sync --retire-base` — a standalone, human-gated step that refuses until every class layer exists — deletes the legacy base-preview layer.
 
 ## CI and preview bundles
 

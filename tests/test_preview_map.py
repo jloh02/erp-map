@@ -226,6 +226,61 @@ class PreviewMapTests(unittest.TestCase):
         self.assertIn(f"Placed: {len(placed)} of {len(placed) + len(gaps)}", description)
         self.assertIn(f"{len(gaps)} spine ids", description)
 
+    def test_empty_out_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            preview_map.main(["--out", "", "--gaps-out", str(Path(tmp) / "gaps.md")])
+
+
+class PreviewMapVehicleClassTests(unittest.TestCase):
+    def generate(self, out_dir, vehicle_class):
+        kml_path = out_dir / f"all-erp-preview-{vehicle_class}.kml"
+        gaps_path = out_dir / "gaps.md"
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            preview_map.main(["--out", str(kml_path), "--gaps-out", str(gaps_path), "--vehicle-class", vehicle_class])
+        return kml_path, gaps_path, stdout.getvalue()
+
+    def _charged_gantry(self):
+        placed, _ = expected_split()
+        rates = load_json(RATES)["gantries"]
+        return next(
+            row
+            for row in placed
+            if max(float(slot["base_rate"]) for slot in rates[str(row["gantry_id"])]["schedule"]) > 0.0
+        )
+
+    def test_motorcycle_rates_are_half_the_base(self):
+        known = self._charged_gantry()
+        rates = load_json(RATES)["gantries"]
+        runs = merged_runs(rates[str(known["gantry_id"])]["schedule"])
+        expected_parts = "; ".join(f"S${rate * 0.5:.2f} {start}-{end}" for rate, start, end in runs)
+        with tempfile.TemporaryDirectory() as tmp:
+            kml_path, _, _ = self.generate(Path(tmp), "motorcycle")
+            placemarks = parse_placemarks(ET.parse(kml_path).getroot())
+        by_id = {int(pm["name"].split(" \u00b7 ")[0]): pm for pm in placemarks}
+        description = by_id[known["gantry_id"]]["description"]
+        self.assertIn("Motorcycle rates (\u00d70.5 of 1PCU base", description)
+        self.assertIn(expected_parts, description)
+
+    def test_document_names_the_class_and_multiplier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kml_path, _, _ = self.generate(Path(tmp), "hgv")
+            document = next(node for node in ET.parse(kml_path).getroot().iter() if local_name(node.tag) == "Document")
+            name = child_text(document, "name")
+            description = child_text(document, "description")
+        self.assertIn("Heavy goods vehicle rates", name)
+        self.assertIn("\u00d71.5 of 1PCU base", description)
+
+    def test_unknown_vehicle_class_fails_loudly(self):
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            self.generate(Path(tmp), "spacecraft")
+
+    def test_two_class_runs_are_byte_identical(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first, _, _ = self.generate(Path(tmp) / "a", "motorcycle")
+            second, _, _ = self.generate(Path(tmp) / "b", "motorcycle")
+            self.assertEqual(first.read_bytes(), second.read_bytes(), "per-class KML differs between runs")
+
 
 if __name__ == "__main__":
     unittest.main()
