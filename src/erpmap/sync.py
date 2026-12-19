@@ -358,7 +358,7 @@ def canary_errors(model: LiveModel, map_id: str, target_layer: str, protect_ids:
         errors.append(f"target layer {target_layer} is missing from the map")
         return errors
     if type(target.get("marker_count")) is not int:
-        errors.append("target layer marker slot (17) is not a list")
+        errors.append(f"target layer marker count is not an integer: {target.get('marker_count')!r}")
     if target.get("style_ok") is False:
         errors.append("target layer style slot (6) is not a list")
     for marker in target.get("markers", []):
@@ -577,6 +577,51 @@ def batch_request(map_id: str, protocol_version, layer_id: str, batch: Batch) ->
     return encode_request(map_id, protocol_version, lvs)
 
 
+def _batch_landed(batch: Batch, layer_id: str, expected_ids: set):
+    if batch.op in ("delete", "add"):
+        want = expected_ids - set(batch.items) if batch.op == "delete" else expected_ids | {f.id for f in batch.items}
+
+        def ids_landed(after: LiveModel) -> bool:
+            return {m["id"] for m in (after.target(layer_id) or {}).get("markers", [])} == want
+
+        return ids_landed
+    if batch.op == "update":
+
+        def values_landed(after: LiveModel):
+            markers = {m["id"]: m for m in (after.target(layer_id) or {}).get("markers", [])}
+            if set(markers) != expected_ids:
+                return None
+            for feature, changes in batch.items:
+                marker = markers.get(feature.id)
+                if marker is None:
+                    return None
+                for attr, (_old, value) in changes.items():
+                    if marker.get(attr) != value:
+                        return False
+            return True
+
+        return values_landed
+    if batch.op == "style":
+
+        def styles_landed(after: LiveModel) -> bool:
+            icons = (after.target(layer_id) or {}).get("icons", {})
+            for feature_id, icon in batch.items:
+                live = icons.get(feature_id)
+                if live is None:
+                    return False
+                if live.get("sha") != icon.sha256:
+                    return False
+                if tuple(live.get("anchor") or ()) != tuple(icon.anchor or ()):
+                    return False
+                scale = live.get("scale")
+                if type(scale) not in (int, float) or abs(float(scale) - icon.scale) > 1e-9:
+                    return False
+            return True
+
+        return styles_landed
+    raise SyncError(f"unknown batch op {batch.op!r}")
+
+
 def parse_mutate_ack(body: str) -> tuple[bool, str]:
     text = body.strip()
     if text.startswith(")]}'"):
@@ -748,7 +793,7 @@ READ_JS = r"""
       rec.markers = [];
       for (let i = 0; i < mk17.length; i++) {
         const mk = mk17[i];
-        const mid = mk && mk[0];
+        const mid = Array.isArray(mk) ? mk[0] : undefined;
         if (typeof mid !== "string" || !mid) {
           errors.push("target layer marker " + i + " has no id");
           continue;
@@ -766,7 +811,7 @@ READ_JS = r"""
           else if (Array.isArray(sp[1]) && sp[1].length > 0) geo = { type: "line", coords: sp[1].map(pts) };
         }
         rec.markers.push({
-          id: mid, slots: (mk || []).length,
+          id: mid, slots: mk.length,
           name: attrs[NAME_KEY] ? attrs[NAME_KEY][4] : null,
           description: attrs[DESC_KEY] ? attrs[DESC_KEY][4] : null,
           rate: attrs[RATE_KEY] ? attrs[RATE_KEY][4] : null,
@@ -776,7 +821,8 @@ READ_JS = r"""
     } else {
       rec.ids = [];
       for (let i = 0; i < mk17.length; i++) {
-        const mid = mk17[i] && mk17[i][0];
+        const mk = mk17[i];
+        const mid = Array.isArray(mk) ? mk[0] : undefined;
         if (typeof mid === "string" && mid) { rec.ids.push(mid); }
         else { errors.push("layer " + layer[0] + ": marker " + i + " has no id"); }
       }
@@ -837,7 +883,7 @@ WRITE_JS = r"""
     const slot = layer[17];
     if (!Array.isArray(slot)) return true;
     for (const mk of slot) {
-      const mid = mk && mk[0];
+      const mid = Array.isArray(mk) ? mk[0] : undefined;
       if (typeof mid !== "string" || !mid) return false;
     }
     return true;
@@ -1022,15 +1068,9 @@ class BrowserTransport:
                     continue
                 raise SyncError(f"write gate aborted before POST: {aborted}")
             if result.get("httpStatus") == 429:
-                if target_layer is not None:
-                    if attempt < WRITE_MAX_RETRIES:
-                        time.sleep(delay)
-                        delay = min(delay * 2, WRITE_RETRY_MAX_DELAY)
-                        continue
-                    raise SyncError(f"write POST kept returning HTTP 429 after {WRITE_MAX_RETRIES + 1} attempts")
                 if landed is None:
                     raise SyncError(
-                        "write POST returned HTTP 429; a layer mutation with no reconciliation predicate cannot be "
+                        "write POST returned HTTP 429; a mutation with no reconciliation predicate cannot be "
                         "replayed safely - inspect the map in plan mode before retrying"
                     )
                 state = self._reconcile_landed(landed, expect_protected)
@@ -1536,6 +1576,7 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
             args.layer,
             expect_target,
             protect_counts,
+            landed=_batch_landed(batch, args.layer, expected_ids),
             expect_inventory=sorted(model.layers),
             expect_names=pre_names,
         )
@@ -1546,10 +1587,13 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
             )
             return 1
         ok, detail = parse_mutate_ack(result.get("body", ""))
-        if not ok:
+        if result.get("reconciled"):
+            print(f"batch {index}: POST hit 429; readback reconciliation confirms it landed")
+        elif not ok:
             print(f"batch {index}: mutate ack not ok ({detail}): {result.get('body', '')[:300]}", file=sys.stderr)
             return 1
-        print(f"batch {index}: ack ok ({detail})")
+        else:
+            print(f"batch {index}: ack ok ({detail})")
 
         after = transport.read_model(args.layer)
         if batch.op == "delete":
@@ -1600,6 +1644,12 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
     target = final.target(args.layer)
     if target is None:
         print(f"final: target layer {args.layer} vanished after the last batch", file=sys.stderr)
+        return 1
+    if target["marker_count"] != len(expected_ids):
+        print(
+            f"final: target marker count {target['marker_count']} != expected {len(expected_ids)}",
+            file=sys.stderr,
+        )
         return 1
     final_counts = {}
     final_problems = []
@@ -1678,6 +1728,11 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
     features = _wire_test_features(experiment)
     stages = wire_test_stages(experiment, args.map_id, model.proto, args.layer)
     created_ids = [f.id for f in features]
+    created_id_set = set(created_ids)
+
+    def action_landed(after: LiveModel) -> bool:
+        return {m["id"] for m in (after.target(args.layer) or {}).get("markers", [])} == created_id_set
+
     action_stages = stages[:-1]
     records = []
     expect_target = 0
@@ -1690,6 +1745,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
                 args.layer,
                 expect_target,
                 protect_counts,
+                landed=action_landed,
                 expect_inventory=sorted(model.layers),
                 expect_names=pre_names,
             )
@@ -1744,7 +1800,7 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
                 print(f"stage {label}: VERIFY FAIL - {problem}", file=sys.stderr)
             ok = False
             break
-        if result.get("httpStatus") == 200 and ack_ok:
+        if result.get("httpStatus") == 200 and (ack_ok or result.get("reconciled")):
             if label.startswith("add"):
                 expect_target = (after.target(args.layer) or {}).get("marker_count", expect_target)
         else:
@@ -1774,6 +1830,11 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
             {"stage": "cleanup-delete", "wire": None, "skipped": f"verification failed; inspect ids: {present_ids}"}
         )
     elif present_ids:
+        gone = set(present_ids)
+
+        def cleanup_landed(after: LiveModel, removed: set = gone) -> bool:
+            return not ({m["id"] for m in (after.target(args.layer) or {}).get("markers", [])} & removed)
+
         cleanup_wire = encode_request(
             args.map_id, model.proto, [lv_deletefeatures(args.map_id, args.layer, present_ids)]
         )
@@ -1784,11 +1845,14 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
                 args.layer,
                 len(present_ids),
                 protect_counts,
+                landed=cleanup_landed,
                 expect_inventory=sorted(model.layers),
                 expect_names=pre_names,
             )
             cleanup_ack_ok, cleanup_detail = parse_mutate_ack(cleanup_result.get("body", ""))
-            cleanup_stage_ok = cleanup_result.get("httpStatus") == 200 and cleanup_ack_ok
+            cleanup_stage_ok = cleanup_result.get("httpStatus") == 200 and (
+                cleanup_ack_ok or cleanup_result.get("reconciled")
+            )
             records.append(
                 {
                     "stage": "cleanup-delete",
@@ -1812,7 +1876,9 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
     else:
         if ok:
             print("cleanup-delete: skipped (no created feature landed)")
-            records.append({"stage": "cleanup-delete", "wire": None, "skipped": "no created feature landed"})
+            records.append(
+                {"stage": "cleanup-delete", "wire": None, "skipped": "no created feature landed (nothing to clean up)"}
+            )
 
     final = transport.read_model(args.layer)
     final_errors = []
@@ -1879,7 +1945,7 @@ def _append_wire_test_note(experiment: str, verdict: str, records: list, final_e
             "```",
         ]
         if record.get("skipped"):
-            lines += ["", f"Skipped: {record['skipped']} (nothing to clean up)"]
+            lines += ["", f"Skipped: {record['skipped']}"]
         elif record.get("aborted"):
             lines += ["", f"WRITE GATE ABORT: {record['aborted']}"]
         else:

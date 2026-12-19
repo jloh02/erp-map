@@ -3,8 +3,10 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,6 +36,7 @@ from erpmap.sync import (
     LiveModel,
     SyncError,
     SyncPlan,
+    _batch_landed,
     _require_model,
     _wire_test_features,
     base_rate_table,
@@ -1562,12 +1565,37 @@ class WriteBackoffTests(unittest.TestCase):
         self.assertEqual(t._run.call_count, 1)
         sleep.assert_not_called()
 
-    def test_post_429_feature_write_blind_retries_then_raises(self):
+    def test_post_429_feature_write_without_predicate_raises(self):
         t = self._transport()
         t._run = mock.Mock(return_value={"aborted": None, "httpStatus": 429})
         with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
             t.write([1, 2], "L", 0, {})
-        self.assertEqual(t._run.call_count, WRITE_MAX_RETRIES + 1)
+        self.assertEqual(t._run.call_count, 1)
+
+    def test_post_429_feature_write_reconciles_when_landed(self):
+        t = self._transport()
+        model = self._read_result([("L", "Test", 1)])
+        t._run = mock.Mock(side_effect=[{"aborted": None, "httpStatus": 429}, model])
+        with mock.patch("erpmap.sync.time.sleep") as sleep:
+            result = t.write([1, 2], "L", 1, {}, landed=lambda after: True)
+        self.assertTrue(result["reconciled"])
+        self.assertEqual(result["httpStatus"], 200)
+        self.assertEqual(t._run.call_count, 2)
+        sleep.assert_not_called()
+
+    def test_post_429_feature_write_retries_when_not_landed(self):
+        t = self._transport()
+        t._run = mock.Mock(
+            side_effect=[
+                {"aborted": None, "httpStatus": 429},
+                self._read_result([("L", "Test", 0)]),
+                {"aborted": None, "httpStatus": 200, "body": "ok"},
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep"):
+            result = t.write([1, 2], "L", 0, {}, landed=lambda after: False)
+        self.assertEqual(result["httpStatus"], 200)
+        self.assertEqual(t._run.call_count, 3)
 
     def test_post_429_layer_op_reconciles_when_landed(self):
         t = self._transport()
@@ -1801,6 +1829,7 @@ class RunApplyTests(unittest.TestCase):
                         "expect_target": expect_target,
                         "expect_protected": expect_protected,
                         "inventory": expect_inventory,
+                        "landed": landed,
                     }
                 )
                 if self._writes:
@@ -1830,6 +1859,7 @@ class RunApplyTests(unittest.TestCase):
             code = run_apply(self.args(), transport, [self.feature()])
         self.assertEqual(code, 0)
         self.assertEqual(transport.write_calls[0]["expect_protected"], {ICON_LAYER: 55})
+        self.assertIsNotNone(transport.write_calls[0]["landed"])
 
     def test_explicit_protect_does_not_narrow_containment(self):
         other = {"id": "OTHER", "name": "o", "marker_count": 9, "style_ok": True, "style_icon_count": 0}
@@ -2081,6 +2111,96 @@ class EmbeddedJsGuardTests(unittest.TestCase):
 
     def test_write_js_rejects_markers_without_id(self):
         self.assertIn("marker without id", WRITE_JS)
+
+
+class BatchLandedTests(unittest.TestCase):
+    def feature(self, fid, name=None):
+        return Feature(id=fid, name=name or fid, description="d", point=(103.85, 1.3))
+
+    def test_add_landed_requires_exact_id_set(self):
+        pred = _batch_landed(Batch("add", [self.feature("f1")]), LAYER, set())
+        self.assertTrue(pred(make_model([target_layer(markers=[live_marker("f1")])])))
+        self.assertFalse(pred(make_model([target_layer()])))
+        partial = make_model([target_layer(markers=[live_marker("f1"), live_marker("other")])])
+        self.assertFalse(pred(partial))
+
+    def test_delete_landed_requires_ids_gone(self):
+        pred = _batch_landed(Batch("delete", ["f1"]), LAYER, {"f1", "keep"})
+        self.assertTrue(pred(make_model([target_layer(markers=[live_marker("keep")])])))
+        self.assertFalse(pred(make_model([target_layer(markers=[live_marker("f1"), live_marker("keep")])])))
+
+    def test_update_landed_is_three_way(self):
+        pred = _batch_landed(Batch("update", [(self.feature("f1", name="n2"), {"name": ("n1", "n2")})]), LAYER, {"f1"})
+        applied = make_model([target_layer(markers=[live_marker("f1", name="n2")])])
+        self.assertTrue(pred(applied))
+        pending = make_model([target_layer(markers=[live_marker("f1", name="n1")])])
+        self.assertFalse(pred(pending))
+        self.assertIsNone(pred(make_model([target_layer()])))
+
+    def test_style_landed_checks_icon_shape(self):
+        icon = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
+        pred = _batch_landed(Batch("style", [("f1", icon)]), LAYER, {"f1"})
+        styled = make_model(
+            [
+                target_layer(
+                    icons={
+                        "f1": {
+                            "len": len(icon.b64),
+                            "sha": icon.sha256,
+                            "anchor": [0, 0],
+                            "scale": 1.0,
+                        }
+                    }
+                )
+            ]
+        )
+        self.assertTrue(pred(styled))
+        self.assertFalse(pred(make_model([target_layer()])))
+        wrong_scale = make_model(
+            [target_layer(icons={"f1": {"len": len(icon.b64), "sha": icon.sha256, "anchor": [0, 0], "scale": 0.5}})]
+        )
+        self.assertFalse(pred(wrong_scale))
+
+    def test_unknown_op_raises(self):
+        with self.assertRaises(SyncError):
+            _batch_landed(Batch("bogus", []), LAYER, set())
+
+
+class EmbeddedJsExecutableTests(unittest.TestCase):
+    def test_markers_have_ids_rejects_string_markers(self):
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        match = re.search(r"const markersHaveIds = \(layer\) => \{[\s\S]*?\n  \};", WRITE_JS)
+        self.assertIsNotNone(match)
+        script = (
+            match.group(0)
+            + """
+const cases = [
+  [["abc"], false],
+  [[null], false],
+  [[[null]], false],
+  [[["x", "b", "c", "d", "e", "f", "g", "h", "i", "j", "l", "m"]], true],
+  [null, true],
+];
+let failed = 0;
+for (const [slot, want] of cases) {
+  const layer = new Array(18).fill(null);
+  layer[17] = slot;
+  const got = markersHaveIds(layer);
+  if (got !== want) {
+    failed++;
+    console.error("FAIL slot=" + JSON.stringify(slot) + " got=" + got + " want=" + want);
+  }
+}
+if (failed) process.exit(1);
+"""
+        )
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+
+    def test_embedded_js_guards_marker_array_shape(self):
+        self.assertEqual(READ_JS.count("Array.isArray(mk)"), 2)
+        self.assertEqual(WRITE_JS.count("Array.isArray(mk)"), 1)
 
     def test_read_js_rejects_non_list_marker_slot(self):
         self.assertIn("marker slot (17) is not a list", READ_JS)
