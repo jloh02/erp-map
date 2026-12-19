@@ -573,6 +573,12 @@ class JoinedSpecTests(unittest.TestCase):
         )
         self.assertEqual(three.description, "No ERP charge at this gantry\n" + RATES_VALIDITY_WINDOW)
 
+    def test_vehicle_class_namespaces_feature_ids(self):
+        features, _ = self.build(vehicle_class="motorcycle")
+        self.assertEqual([f.id for f in features], ["motorcycle-erp-gantry-1", "motorcycle-erp-gantry-3"])
+        hgv, _ = self.build(vehicle_class="hgv")
+        self.assertEqual([f.id for f in hgv], ["hgv-erp-gantry-1", "hgv-erp-gantry-3"])
+
     def test_vehicle_class_unknown_fails_loudly(self):
         with self.assertRaises(VehicleClassError):
             self.build(vehicle_class="spacecraft")

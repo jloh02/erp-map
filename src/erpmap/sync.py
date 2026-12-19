@@ -27,6 +27,7 @@ from erpmap.vehicle_classes import (
     layer_name,
     resolve_vehicle_class,
     scaled_rate,
+    slug_for,
     vehicle_class_names,
     vehicle_factor,
 )
@@ -266,8 +267,8 @@ def features_from_joined(
         raise SyncError(f"effective-date mismatch: joined={effective_date} rates={rates_data.get('effective_date')}")
     rates_by_id = {int(gid): entry for gid, entry in rates_data["gantries"].items()}
     factors = rates_data.get("vehicle_factors")
-    if vehicle_class is not None:
-        resolve_vehicle_class(vehicle_class, factors)
+    class_key = resolve_vehicle_class(vehicle_class, factors) if vehicle_class is not None else None
+    id_prefix = f"{slug_for(class_key)}-" if class_key is not None else ""
 
     placed, gaps = split_rows(joined["spine"], archive_geometry_map(joined))
     features = []
@@ -290,7 +291,7 @@ def features_from_joined(
         lon, lat = midpoint(line)
         features.append(
             Feature(
-                id=f"erp-gantry-{gid}",
+                id=f"{id_prefix}erp-gantry-{gid}",
                 name=f"{gid} \u00b7 {row['location']}",
                 description=base_rate_table(entry, vehicle_class, factors),
                 point=(lon, lat),
