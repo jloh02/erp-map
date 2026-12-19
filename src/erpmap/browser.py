@@ -11,6 +11,10 @@ SNIPPET_PATH = Path(__file__).resolve().parent / "web" / "rate.js"
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]+")
 RATE = re.compile(r"\$(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?")
 POLL_SECONDS = 60
+DASHBOARD_URL = "https://www.google.com/maps/d/u/0/"
+EDITOR_MID = re.compile(r"https://www\.google\.com/maps/d/(?:u/\d+/)?edit\?(?:[^#\s&]*&)?mid=([A-Za-z0-9_-]+)")
+ASSIST_SECONDS = 120
+CORROBORATE_SECONDS = 10
 
 
 class BrowserTestError(Exception):
@@ -94,6 +98,40 @@ end tell
     return int(location)
 
 
+def find_dashboard_tab():
+    script = f"""
+tell application "Google Chrome"
+  repeat with wi from 1 to (count of windows)
+    repeat with ti from 1 to (count of tabs of window wi)
+      set u to URL of tab ti of window wi
+      if u starts with "{DASHBOARD_URL}" then
+        if u does not contain "/edit" and u does not contain "/viewer" and u does not contain "mid=" then
+          return (id of tab ti of window wi) as string
+        end if
+      end if
+    end repeat
+  end repeat
+  return "notfound"
+end tell
+"""
+    location = run_applescript(script)
+    if location == "notfound":
+        run_applescript(f'''
+tell application "Google Chrome"
+  if (count of windows) is 0 then make new window
+  tell window 1 to make new tab with properties {{URL:"{DASHBOARD_URL}"}}
+end tell
+''')
+        for _ in range(30):
+            time.sleep(1)
+            location = run_applescript(script)
+            if location != "notfound":
+                break
+        else:
+            raise BrowserTestError("Could not open the My Maps dashboard tab.")
+    return int(location)
+
+
 def evaluate(tab_id, javascript):
     script = f'''
 tell application "Google Chrome"
@@ -109,7 +147,7 @@ end tell
 '''
     value = run_applescript(script)
     if value == "tabclosed":
-        raise BrowserTestError("The Chrome editor tab was closed. Inspect the map before retrying any write.")
+        raise BrowserTestError("The Chrome tab was closed. Inspect the map or dashboard before retrying.")
     return value
 
 
@@ -151,8 +189,223 @@ def run_phase(tab_id, map_id, method, parameters=None):
             raise BrowserTestError("The editor navigated away. Inspect the map before retrying any write.")
         if state.get("state") != "running":
             return state
-        time.sleep(0.5)
+        time.sleep(1)
     raise BrowserTestError("The editor command timed out. Inspect the map before retrying any write.")
+
+
+def parse_editor_url(url):
+    match = EDITOR_MID.search(url)
+    return match.group(1) if match else None
+
+
+BUTTON_PRESENT_JS = r"""(() => (document.querySelector('[aria-label="Create a new map"]') ? "present" : "missing"))()"""
+
+LIST_JS = r"""(() => {
+  const seen = {};
+  document.querySelectorAll("[data-mid]").forEach((el) => {
+    const m = el.getAttribute("data-mid");
+    if (!seen[m]) {
+      const t = el.textContent.replace(/Share via \w+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+      seen[m] = t || "(no text)";
+    }
+  });
+  return JSON.stringify(seen);
+})()"""
+
+
+def focus_tab(tab_id):
+    script = f"""
+tell application "Google Chrome"
+  repeat with wi from 1 to (count of windows)
+    repeat with ti from 1 to (count of tabs of window wi)
+      if ((id of tab ti of window wi) as string) is "{tab_id}" then
+        set index of window wi to 1
+        set active tab index of window wi to ti
+        activate
+        return "focused"
+      end if
+    end repeat
+  end repeat
+  return "notfound"
+end tell
+"""
+    if run_applescript(script) != "focused":
+        raise BrowserTestError("The dashboard tab was closed. Run the command again.")
+
+
+def _is_dashboard(url):
+    return url.startswith(DASHBOARD_URL) and "/edit" not in url and "/viewer" not in url and "mid=" not in url
+
+
+def _all_tabs():
+    script = """
+tell application "Google Chrome"
+  set out to ""
+  repeat with wi from 1 to (count of windows)
+    repeat with ti from 1 to (count of tabs of window wi)
+      set out to out & ((id of tab ti of window wi) as string) & " " & (URL of tab ti of window wi) & linefeed
+    end repeat
+  end repeat
+  return out
+end tell
+"""
+    tabs = []
+    for line in run_applescript(script).splitlines():
+        parts = line.split(" ", 1)
+        if len(parts) == 2:
+            tabs.append((parts[0], parts[1]))
+    return tabs
+
+
+def _all_tab_urls():
+    return [url for _, url in _all_tabs()]
+
+
+def _editor_mids(urls):
+    found = {}
+    for url in urls:
+        mid = parse_editor_url(url)
+        if mid:
+            found[mid] = url
+    return found
+
+
+def new_editor_mids(known, urls):
+    return {mid: url for mid, url in _editor_mids(urls).items() if mid not in known}
+
+
+def _card_check_js(mid):
+    return (
+        "(() => JSON.stringify([document.readyState, "
+        "document.querySelectorAll('div[data-mid=\"" + mid + "\"]').length, "
+        "document.querySelectorAll('[data-mid]').length]))()"
+    )
+
+
+def _dashboard_states(mid):
+    states = []
+    for tab, url in _all_tabs():
+        if not _is_dashboard(url):
+            continue
+        try:
+            rs, target, total = json.loads(evaluate(tab, _card_check_js(mid)))
+        except (ValueError, TypeError, BrowserTestError):
+            continue
+        if isinstance(rs, str) and isinstance(target, int) and isinstance(total, int):
+            states.append((tab, rs, target, total))
+    return states
+
+
+def _card_map(tab):
+    try:
+        cards = json.loads(evaluate(tab, LIST_JS))
+    except ValueError:
+        raise BrowserTestError("The dashboard card list is unreadable. Reload the dashboard and retry.") from None
+    if not isinstance(cards, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in cards.items()):
+        raise BrowserTestError("The dashboard card list has an unexpected shape. Reload the dashboard and retry.")
+    return cards
+
+
+def _wait_for_card(mid, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            for tab, url in _all_tabs():
+                if _is_dashboard(url) and mid in _card_map(tab):
+                    return True
+        except BrowserTestError:
+            pass
+        time.sleep(1)
+    try:
+        return mid in _card_map(find_dashboard_tab())
+    except BrowserTestError:
+        return False
+
+
+def run_create(tab_id):
+    focus_tab(tab_id)
+    present = evaluate(tab_id, BUTTON_PRESENT_JS)
+    if present != "present":
+        raise BrowserTestError("The Create a new map button is missing. Check that the dashboard is signed in.")
+    known_mids = set(_editor_mids(_all_tab_urls()))
+    known_cards = set(_card_map(tab_id))
+    print(
+        'Click "Create a new map" in the dashboard tab brought to the front, or in any dashboard tab; '
+        f"waiting up to {ASSIST_SECONDS} seconds while every tab is watched.",
+        file=sys.stderr,
+    )
+    deadline = time.monotonic() + ASSIST_SECONDS
+    while time.monotonic() < deadline:
+        fresh = new_editor_mids(known_mids, _all_tab_urls())
+        if fresh:
+            if len(fresh) > 1:
+                raise BrowserTestError(
+                    "Multiple new editors appeared: " + ", ".join(sorted(fresh)) + ". Identify yours before acting."
+                )
+            mid, url = next(iter(fresh.items()))
+            if mid in known_cards:
+                raise BrowserTestError(
+                    f"The new editor is for existing map {mid}, not a created one. Nothing was claimed."
+                )
+            return {"map_id": mid, "url": url, "corroborated": _wait_for_card(mid, CORROBORATE_SECONDS)}
+        time.sleep(1)
+    raise BrowserTestError(
+        "No new editor tab appeared. Check every dashboard tab: a map may have been created. Confirm before retrying."
+    )
+
+
+def run_trash(tab_id, mid):
+    focus_tab(tab_id)
+    listed = False
+    cards = {}
+    baseline_total = 0
+    evidence_tabs = set()
+    pre_deadline = time.monotonic() + 10
+    while time.monotonic() < pre_deadline and not listed:
+        for tab, _rs, target, total in _dashboard_states(mid):
+            if target > 0:
+                listed = True
+                baseline_total = total
+                evidence_tabs.add(tab)
+                cards = _card_map(tab)
+                break
+        if not listed:
+            time.sleep(1)
+    if not listed:
+        raise BrowserTestError("The map is not listed in any dashboard tab. Check the mid and the dashboard.")
+    if mid not in cards:
+        raise BrowserTestError(
+            "The dashboard card list does not contain the target mid. Reload the dashboard and retry."
+        )
+    names = "; ".join(f"{m} = {text}" for m, text in cards.items())
+    print(
+        f"Dashboard cards: {names}. Open the menu of the card whose mid is {mid} and choose Move to Trash; "
+        f"waiting up to {ASSIST_SECONDS} seconds while every dashboard tab is watched.",
+        file=sys.stderr,
+    )
+    deadline = time.monotonic() + ASSIST_SECONDS
+    while time.monotonic() < deadline:
+        states = _dashboard_states(mid)
+        if not states:
+            raise BrowserTestError("No trustworthy dashboard tab to verify against. Reopen the dashboard and retry.")
+        if not (evidence_tabs & {tab for tab, _rs, _target, _total in states}):
+            raise BrowserTestError(
+                "The dashboard tab that listed the map was closed, so the trash cannot be verified. "
+                "Reopen the dashboard and confirm manually."
+            )
+        verified = all(
+            rs == "complete" and target == 0 and (total > 0 or baseline_total == 1)
+            for _tab, rs, target, total in states
+        )
+        if verified:
+            return {"map_id": mid, "trashed": True}
+        time.sleep(1)
+    states = _dashboard_states(mid)
+    if states and all(target == 0 for _tab, _rs, target, _total in states):
+        raise BrowserTestError(
+            "The map is gone but the dashboard list is empty and cannot corroborate the trash. Confirm manually."
+        )
+    raise BrowserTestError("The map is still listed. Confirm it was trashed before retrying.")
 
 
 def main():
@@ -173,36 +426,44 @@ def main():
     field.add_argument("--layer", required=True, type=identifier)
     field.add_argument("--marker", required=True, type=identifier)
     field.add_argument("--text", required=True, help="replacement description text, newlines allowed")
+    phases.add_parser("create-map", help="create a new empty map in the dashboard and print its ID and URL")
+    trash = phases.add_parser("trash-map", help="trash one map by ID; a human clicks its menu, the tool verifies")
+    trash.add_argument("--map-id", required=True, type=my_maps_id)
     args = cli.parse_args()
 
     try:
-        tab_id = find_tab(args.map_id)
-        if args.phase == "inspect":
-            state = run_phase(tab_id, args.map_id, "inspect")
-        elif args.phase == "field":
-            state = run_phase(
-                tab_id,
-                args.map_id,
-                "setField",
-                {
-                    "layerId": args.layer,
-                    "markerId": args.marker,
-                    "field": "description",
-                    "text": args.text,
-                },
-            )
+        if args.phase == "create-map":
+            state = {"state": "done", "result": run_create(find_dashboard_tab())}
+        elif args.phase == "trash-map":
+            state = {"state": "done", "result": run_trash(find_dashboard_tab(), args.map_id)}
         else:
-            state = run_phase(
-                tab_id,
-                args.map_id,
-                "setRate",
-                {
-                    "layerId": args.layer,
-                    "markerId": args.marker,
-                    "from": args.previous,
-                    "to": args.to,
-                },
-            )
+            tab_id = find_tab(args.map_id)
+            if args.phase == "inspect":
+                state = run_phase(tab_id, args.map_id, "inspect")
+            elif args.phase == "field":
+                state = run_phase(
+                    tab_id,
+                    args.map_id,
+                    "setField",
+                    {
+                        "layerId": args.layer,
+                        "markerId": args.marker,
+                        "field": "description",
+                        "text": args.text,
+                    },
+                )
+            else:
+                state = run_phase(
+                    tab_id,
+                    args.map_id,
+                    "setRate",
+                    {
+                        "layerId": args.layer,
+                        "markerId": args.marker,
+                        "from": args.previous,
+                        "to": args.to,
+                    },
+                )
     except (subprocess.TimeoutExpired, json.JSONDecodeError):
         print("Could not read the editor command result. Inspect the map before retrying any write.", file=sys.stderr)
         return 1
