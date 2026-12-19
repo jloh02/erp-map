@@ -1633,12 +1633,21 @@ class WriteBackoffTests(unittest.TestCase):
     def test_post_429_layer_op_reconciles_when_landed(self):
         t = self._transport()
         landed_model = self._read_result([("NEW1", "Untitled layer", 0), ("KEEP", "k", 4)])
-        t._run = mock.Mock(side_effect=[{"aborted": None, "httpStatus": 429}, landed_model])
+        seen = []
+
+        def run(js):
+            seen.append(js)
+            if len(seen) == 1:
+                return {"aborted": None, "httpStatus": 429}
+            return landed_model
+
+        t._run = run
         with mock.patch("erpmap.sync.time.sleep") as sleep:
             result = t.write([1, 2], None, None, {"KEEP": 4}, landed=lambda after: "NEW1" in after.layers)
         self.assertTrue(result["reconciled"])
         self.assertEqual(result["httpStatus"], 200)
         self.assertEqual(t._run.call_count, 2)
+        self.assertIn("TARGET = null", seen[1])
         sleep.assert_not_called()
 
     def test_post_429_layer_op_retries_when_not_landed(self):
