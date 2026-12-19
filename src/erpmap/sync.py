@@ -32,7 +32,7 @@ GITHUB_RAW = re.compile(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([
 RAW_GITHUB_REPO = ("jloh02", "erp-map")
 ID_RE = re.compile(r"[A-Za-z0-9_-]+")
 DEFAULT_ICON_FILE = "assets/erp-icons/erp-sign-plate.png"
-DEFAULT_ICON_SCALE = 0.1125
+DEFAULT_ICON_SCALE = 0.09
 WIRE_TEST_NOTES = REPO_ROOT / "notes" / "research" / "wire-test-verdicts-2026-12.md"
 
 
