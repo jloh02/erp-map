@@ -912,6 +912,20 @@ class RunWireTestTests(unittest.TestCase):
         self.assertEqual(note_mock.call_args[0][1], "FAIL")
         self.assertEqual(len(transport.write_calls), 1)
 
+    def test_failed_verification_skips_cleanup_and_reports_ids(self):
+        drifted = make_model(
+            [
+                target_layer(markers=self.marker()),
+                {"id": ICON_LAYER, "name": "Protected", "marker_count": 99, "style_ok": True, "style_icon_count": 55},
+            ]
+        )
+        reads = [self.model([]), drifted, drifted, drifted]
+        writes = [self.ok()]
+        code, transport, note_mock = self.run_probe(reads, writes)
+        self.assertEqual(code, 1)
+        self.assertEqual(note_mock.call_args[0][1], "FAIL")
+        self.assertEqual(len(transport.write_calls), 1)
+
     def test_protect_defaults_cover_every_other_layer(self):
         reads = [self.model([]), self.model([]), self.model([]), self.model([])]
         writes = [self.ok()]
@@ -1964,6 +1978,12 @@ class EmbeddedJsGuardTests(unittest.TestCase):
         self.assertIn("EXPECT_INVENTORY", WRITE_JS)
         self.assertIn("layer inventory drifted", WRITE_JS)
         self.assertIn("layer renamed", WRITE_JS)
+
+    def test_write_js_validates_marker_slots_before_comparing(self):
+        self.assertIn("target marker slot (17) is not a list", WRITE_JS)
+        self.assertIn("protected marker slot (17) is not a list", WRITE_JS)
+        self.assertNotIn("(tl[17] || []).length", WRITE_JS)
+        self.assertNotIn("(pl[17] || []).length", WRITE_JS)
 
     def test_read_js_rejects_non_list_marker_slot(self):
         self.assertIn("marker slot (17) is not a list", READ_JS)

@@ -818,21 +818,33 @@ WRITE_JS = r"""
     return JSON.stringify({ aborted: "protocol version drifted since canary: " + proto + " != " + WIRE[2] });
   }
   if (!Array.isArray(layers)) return JSON.stringify({ aborted: "layers is not a list" });
+  const slotCount = (layer) => {
+    const slot = layer[17];
+    if (Array.isArray(slot)) return slot.length;
+    if (slot === null || slot === undefined) return 0;
+    return null;
+  };
   if (TARGET != null) {
     const tl = layers.find((l) => l[0] === TARGET);
     if (!tl) return JSON.stringify({ aborted: "target layer missing" });
-    if ((tl[17] || []).length !== EXPECT_TARGET) {
+    const targetCount = slotCount(tl);
+    if (targetCount === null) return JSON.stringify({ aborted: "target marker slot (17) is not a list" });
+    if (targetCount !== EXPECT_TARGET) {
       return JSON.stringify({
-        aborted: "target marker count drifted: " + (tl[17] || []).length + " != " + EXPECT_TARGET,
+        aborted: "target marker count drifted: " + targetCount + " != " + EXPECT_TARGET,
       });
     }
   }
   for (const pid of Object.keys(EXPECT_PROTECTED)) {
     const pl = layers.find((l) => l[0] === pid);
     if (!pl) return JSON.stringify({ aborted: "protected layer missing: " + pid });
-    if ((pl[17] || []).length !== EXPECT_PROTECTED[pid]) {
+    const protectedCount = slotCount(pl);
+    if (protectedCount === null) {
+      return JSON.stringify({ aborted: "protected marker slot (17) is not a list: " + pid });
+    }
+    if (protectedCount !== EXPECT_PROTECTED[pid]) {
       return JSON.stringify({
-        aborted: "protected layer drifted: " + pid + " " + (pl[17] || []).length + " != " + EXPECT_PROTECTED[pid],
+        aborted: "protected layer drifted: " + pid + " " + protectedCount + " != " + EXPECT_PROTECTED[pid],
       });
     }
   }
@@ -1668,7 +1680,16 @@ def run_wire_test(args, transport: BrowserTransport) -> int:
         ok = False
         records.append({"stage": "cleanup-delete", "wire": None, "aborted": str(error)})
         print(f"cleanup-delete: model read failed - {error}", file=sys.stderr)
-    if present_ids:
+    if present_ids and not ok:
+        print(
+            f"cleanup-delete: skipped after failed verification - test marker(s) left for manual inspection: "
+            f"{', '.join(present_ids)}",
+            file=sys.stderr,
+        )
+        records.append(
+            {"stage": "cleanup-delete", "wire": None, "skipped": f"verification failed; inspect ids: {present_ids}"}
+        )
+    elif present_ids:
         cleanup_wire = encode_request(
             args.map_id, model.proto, [lv_deletefeatures(args.map_id, args.layer, present_ids)]
         )
