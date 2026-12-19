@@ -96,6 +96,19 @@ Every pull request targeting `dev` and every push to `dev` runs the [CI workflow
 
 To preview a PR: open the run in the **Actions** tab, download the **erp-preview** artifact under **Artifacts** at the bottom of the preview job, unzip it and open `directional-gantry.svg` in a browser. For the city-scale view, open `erp-full-map.svg` from the same artifact; the job summary flags when the committed all-ERP KML is stale relative to the committed inputs. The SVG uses a schematic projection (each axis scaled to the bounding box, north up): it shows feature layout and styling, not geographic proportions. The generator also runs locally: `.venv/bin/python -m erpmap.preview --out cache/preview`.
 
+## Per-PR live preview map (local watcher)
+
+`erpmap-watch` maintains one live My Maps map per dev-bound PR and comments the link on each PR. It runs on the machine with the signed-in Chrome session (your Mac) and never stores or uploads credentials: it drives the local browser via Apple Events and posts comments through your local `gh` auth. Hosted CI cannot do this — the My Maps editor only accepts a signed-in browser session.
+
+```sh
+erpmap-watch --once            # single pass (cron/launchd)
+erpmap-watch --interval 120    # or loop in a terminal
+```
+
+Per pass it: polls open PRs against `dev`; for new PRs it fires a macOS notification and waits up to `--wait-seconds` (default 600) for you to click **Create a new map**, regenerates `examples/all-erp-preview.kml`, syncs the map, and posts the link comment; for existing PRs it re-syncs; for merged or closed PRs it waits for you to click **Move to Trash** and drops the ledger entry. The ledger (PR → map id) lives in `~/.config/erp-map/watch-state.json`, local only.
+
+Known limit: new My Maps maps are private by default, so the link opens for you and for anyone you grant access; making preview maps publicly viewable for every reviewer needs a sharing step that is not automated yet.
+
 ## Repo layout
 
 ```

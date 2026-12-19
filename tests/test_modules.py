@@ -18,6 +18,7 @@ MODULES = [
     "erpmap.pipeline.curate",
     "erpmap.pipeline.curation_candidates",
     "erpmap.pipeline.validate",
+    "erpmap.watch",
 ]
 
 
