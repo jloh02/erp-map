@@ -1646,7 +1646,7 @@ class WriteBackoffTests(unittest.TestCase):
             result = t.write([1, 2], None, None, {"KEEP": 4}, landed=lambda after: "NEW1" in after.layers)
         self.assertTrue(result["reconciled"])
         self.assertEqual(result["httpStatus"], 200)
-        self.assertEqual(t._run.call_count, 2)
+        self.assertEqual(len(seen), 2)
         self.assertIn("TARGET = null", seen[1])
         sleep.assert_not_called()
 
