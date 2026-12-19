@@ -7,7 +7,7 @@ python3 -m venv .venv
 .venv/bin/pip install -e .   # Python 3.11+
 ```
 
-Key commands: `erpmap` (inspect/set-rate a My Maps layer), `erpmap-sync` (plan/apply a layer from a spec), and the public data pipeline: `erp-fetch`, `erp-pdf-rates`, `erp-join`, `erp-curate`, `erp-validate`, `erp-preview-map`, `generate-erp-icons`. Tests: `.venv/bin/python -m unittest discover -s tests`.
+Key commands: `erpmap` (inspect/set-rate/create-map/trash-map a My Maps layer), `erpmap-sync` (plan/apply a layer from a spec), and the public data pipeline: `erp-fetch`, `erp-pdf-rates`, `erp-join`, `erp-curate`, `erp-validate`, `erp-preview-map`, `generate-erp-icons`. Tests: `.venv/bin/python -m unittest discover -s tests`.
 
 Operations detail: [docs/USAGE.md](docs/USAGE.md) (install, My Maps workflow, sync pipeline, data pipeline, CI previews, repo layout) · match rules: [docs/erp-join-rules.md](docs/erp-join-rules.md) · gantry design: [docs/directional-gantries.md](docs/directional-gantries.md) · standards: [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)
 

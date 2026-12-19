@@ -34,6 +34,8 @@ python3 -m erpmap.browser change --map-id MAP_ID \
 
 **Session limits (tested findings).** The legacy `--cookies` option accepts a private Netscape cookie jar. In local testing, the editor rejected copied session cookies over `urllib`, `curl`, and `curl_cffi` with Chrome impersonation. A dedicated Chrome profile reopened via Playwright and stock Chrome CDP both landed on Google sign-in, headed and headless; why the dedicated browser lost access was not established. Chrome 136 and later restrict remote debugging of the default profile ([Chrome remote debugging documentation](https://developer.chrome.com/blog/remote-debugging-port)).
 
+**Lifecycle commands.** `erpmap --browser create-map` opens (or reuses) the My Maps dashboard (profile `u/0` only), brings a dashboard tab to the front, and waits while you click **Create a new map** — in that tab or any dashboard tab; it watches every tab, refuses ambiguous or existing-map detections, corroborates the new editor against the dashboard card list, and prints the map's ID, URL, and corroboration status. `erpmap --browser trash-map MAP_ID` lists the dashboard cards (exact `data-mid` match), requires positive evidence the target is listed, waits while you choose **Move to Trash**, and verifies removal with `readyState` and card counts plus an evidence-tab rule. Google's dashboard handlers ignore untrusted synthetic clicks, so the click is always human; the tool owns tab management, polling, and verification. The CLI streams status to stderr during the wait.
+
 ## Sync pipeline
 
 `erpmap-sync` keeps one My Maps layer in sync with a desired-feature spec, through the signed-in Chrome tab (Apple Events + in-tab authenticated fetch; no credentials stored, no cookie jar):
