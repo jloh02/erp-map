@@ -313,8 +313,11 @@ class LiveModel:
 
     @classmethod
     def from_read(cls, read: dict) -> LiveModel:
+        raw_layers = read.get("layers", [])
+        if not isinstance(raw_layers, list):
+            raise SyncError(f"layers is not a list in editor model: {type(raw_layers).__name__}")
         layers: dict[str, dict] = {}
-        for layer in read.get("layers", []):
+        for layer in raw_layers:
             if not isinstance(layer, dict):
                 raise SyncError(f"layer record is not an object in editor model: {str(layer)[:80]}")
             layer_id = layer.get("id")
@@ -673,7 +676,7 @@ READ_JS = r"""
   const GEO_KEY = "strgeo:Z21lX2dlb21ldHJ5Xw==";
   const NAME_KEY = "str:bmFtZQ==", DESC_KEY = "str:ZGVzY3JpcHRpb24=", RATE_KEY = "str:Y3VycmVudF9yYXRl";
   const errors = [];
-  const out = { httpStatus: 0, tokenPresent: false, tokenLen: 0, mapIdOk: false, proto: 1, layers: [], errors };
+  const out = { httpStatus: 0, tokenPresent: false, tokenLen: 0, mapIdOk: false, proto: null, layers: [], errors };
   let resp;
   try {
     resp = await fetch("/maps/d/u/0/edit?mid=" + encodeURIComponent(MID), { credentials: "include" });
@@ -1228,11 +1231,14 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
             expect_inventory=sorted(pre_ids | {new_id}),
         )
     except SyncError as error:
-        raise SyncError(f"naming layer {name!r} failed: {error}; orphan layer {new_id} left on the map") from error
+        raise SyncError(
+            f"naming layer {name!r} failed: {error}; new layer {new_id} may be orphaned on the map - "
+            "inspect before retrying"
+        ) from error
     ok2, detail2 = parse_mutate_ack(rename.get("body", ""))
     after_rename = transport.read_model(None)
     _require_model(after_rename)
-    problems = _verify_unchanged(after_rename, protect, f"after renaming new layer {new_id}")
+    problems = _verify_unchanged(after_rename, protect_renamed, f"after renaming new layer {new_id}")
     problems.extend(_verify_retained_names(after_rename, pre_names, f"after renaming new layer {new_id}"))
     problems.extend(_verify_inventory(after_rename, pre_ids | {new_id}, f"after renaming new layer {new_id}"))
     if not ok2 and not rename.get("reconciled"):
@@ -1576,15 +1582,27 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
         print(f"  export - {name}")
 
     final = transport.read_model(args.layer)
+    try:
+        _require_model(final)
+    except SyncError as error:
+        print(f"final: {error}", file=sys.stderr)
+        return 1
     target = final.target(args.layer)
     if target is None:
         print(f"final: target layer {args.layer} vanished after the last batch", file=sys.stderr)
         return 1
     final_counts = {}
-    for protect_id in protect_counts:
+    final_problems = []
+    for protect_id, count in protect_counts.items():
         layer = final.layers.get(protect_id)
         final_counts[protect_id] = layer.get("marker_count") if layer else "MISSING"
+        if layer is None or layer.get("marker_count") != count:
+            final_problems.append(f"protected layer {protect_id} drifted: {final_counts[protect_id]!r} != {count!r}")
     print(f"final: target layer has {target['marker_count']} markers; protected counts: {_counts_label(final_counts)}")
+    if final_problems:
+        for problem in final_problems:
+            print(f"final: {problem}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -1854,6 +1872,8 @@ def _append_wire_test_note(experiment: str, verdict: str, records: list, final_e
                 f"Observed target markers after stage ({record.get('targetMarkerCount')}): "
                 f"{json.dumps(record.get('observedMarkers'))}",
             ]
+        if record.get("problems"):
+            lines += ["", "Problems:"] + [f"- {p}" for p in record["problems"]]
     if final_errors:
         lines += ["", "Issues:", ""] + [f"- {e}" for e in final_errors]
     lines.append("")

@@ -1847,6 +1847,20 @@ class RunApplyTests(unittest.TestCase):
         self.assertIn("already owned by layer OTHER", err.getvalue())
         self.assertEqual(transport.write_calls, [])
 
+    def test_final_read_rejects_protected_drift(self):
+        initial = make_model([target_layer(), protected_layer()])
+        drifted = make_model(
+            [
+                target_layer(markers=[live_marker("f1", name="N", description="D", geo=point_geo(1.3, 103.85))]),
+                {"id": ICON_LAYER, "name": "Protected", "marker_count": 99, "style_ok": True, "style_icon_count": 55},
+            ]
+        )
+        transport = self.transport([initial, self.after_add_model(), drifted])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = run_apply(self.args(), transport, [self.feature()])
+        self.assertEqual(code, 1)
+        self.assertIn("drifted", err.getvalue())
+
 
 class RunDeleteLayersTests(unittest.TestCase):
     MID = "map-123"
@@ -1960,6 +1974,18 @@ class RequireModelTests(unittest.TestCase):
         with self.assertRaises(SyncError):
             LiveModel.from_read(read)
 
+    def test_layers_not_a_list_rejects(self):
+        read = {
+            "httpStatus": 200,
+            "tokenPresent": True,
+            "mapIdOk": True,
+            "proto": 2,
+            "errors": [],
+            "layers": {"A": {}},
+        }
+        with self.assertRaises(SyncError):
+            LiveModel.from_read(read)
+
 
 class EnsureAdoptTests(unittest.TestCase):
     MID = "map-123"
@@ -1995,7 +2021,8 @@ class EnsureAdoptTests(unittest.TestCase):
         transport = FailingRenameTransport([before, after_add, after_add])
         with self.assertRaises(SyncError) as ctx:
             ensure_layer(transport, self.MID, self.CAR, apply=True)
-        self.assertIn("orphan layer NEW1", str(ctx.exception))
+        self.assertIn("orphan", str(ctx.exception))
+        self.assertIn("NEW1", str(ctx.exception))
 
 
 class GateParameterTests(unittest.TestCase):
