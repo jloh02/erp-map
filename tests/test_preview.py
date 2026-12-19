@@ -9,9 +9,15 @@ from xml.sax.saxutils import escape
 from erpmap import paths, preview
 
 BUNDLE_FILES = {
+    "all-erp-gaps.md",
+    "all-erp-preview.kml",
     "contact-sheet.png",
     "directional-gantry.svg",
+    "erp-full-map-report.json",
+    "erp-full-map.svg",
+    "full-map-status.json",
     "kml-validation-report.json",
+    "manifest-full.json",
     "manifest.json",
 }
 
@@ -151,6 +157,45 @@ class PreviewReportTests(unittest.TestCase):
                 with self.subTest(feature=name):
                     self.assertIn(escape(name), svg)
         self.assertEqual(report["feature_count"], len(report["features"]))
+
+
+class RenderOptionTests(unittest.TestCase):
+    def test_no_labels_keeps_only_header_and_footer_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            preview.main(["--out", str(root / "labeled")])
+            preview.main(["--out", str(root / "plain"), "--no-labels"])
+            labeled = (root / "labeled" / preview.SVG_NAME).read_text(encoding="utf-8")
+            plain = (root / "plain" / preview.SVG_NAME).read_text(encoding="utf-8")
+            self.assertGreater(labeled.count("<text"), plain.count("<text"))
+            self.assertEqual(plain.count("<text"), 2)
+
+    def test_point_radius_and_svg_name_flow_into_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kml = paths.REPO_ROOT / "examples" / "directional-gantry.kml"
+            manifest = preview.build_bundle(root, kml, point_radius=4.0, svg_name="erp-full-map.svg")
+            svg = (root / "erp-full-map.svg").read_text(encoding="utf-8")
+            self.assertIn('r="4"', svg)
+            self.assertEqual(manifest["render_options"], {"labels": True, "point_radius": 4.0})
+            self.assertIn("erp-full-map.svg", [entry["path"] for entry in manifest["files"]])
+
+
+class AllErpBundleTests(unittest.TestCase):
+    def test_full_map_renders_without_labels_and_reports_stale_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bundle"
+            preview.main(["--out", str(out)])
+            manifest = json.loads((out / "manifest-full.json").read_text(encoding="utf-8"))
+            svg = (out / "erp-full-map.svg").read_text(encoding="utf-8")
+            status = json.loads((out / "full-map-status.json").read_text(encoding="utf-8"))
+            self.assertEqual(svg.count("<text"), 2)
+            self.assertTrue(status["up_to_date"])
+            self.assertEqual(manifest["render_options"], {"labels": False, "point_radius": 4.0})
+            self.assertEqual(
+                [entry["path"] for entry in manifest["files"]],
+                sorted(entry["path"] for entry in manifest["files"]),
+            )
 
 
 if __name__ == "__main__":

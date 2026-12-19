@@ -9,9 +9,11 @@ from xml.sax.saxutils import escape
 
 from erpmap import __version__
 from erpmap.paths import REPO_ROOT
+from erpmap.pipeline import preview_map
 
 DEFAULT_OUT = REPO_ROOT / "cache" / "preview"
 DEFAULT_KML = REPO_ROOT / "examples" / "directional-gantry.kml"
+DEFAULT_ERP_KML = REPO_ROOT / "examples" / "all-erp-preview.kml"
 
 CANVAS_WIDTH = 800
 CANVAS_HEIGHT = 1100
@@ -260,7 +262,9 @@ def _anchor_for(x, y):
     return x + 10, y - 8, "start"
 
 
-def render_svg(document_name, document_description, styles, placemarks, bounds, source_rel):
+def render_svg(
+    document_name, document_description, styles, placemarks, bounds, source_rel, labels=True, point_radius=7.0
+):
     project = _projection(bounds)
     parts = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -305,7 +309,7 @@ def render_svg(document_name, document_description, styles, placemarks, bounds, 
             point = project(*placemark["coordinates"][0])
             point_fill = stroke if stroke != DEFAULT_STROKE else DEFAULT_POINT_FILL
             parts.append(
-                f'    <circle cx="{point[0]:.2f}" cy="{point[1]:.2f}" r="7" '
+                f'    <circle cx="{point[0]:.2f}" cy="{point[1]:.2f}" r="{point_radius:g}" '
                 f'fill="{point_fill}" stroke="{LABEL_HALO}" stroke-width="2"/>'
             )
         elif geometry == "Polygon":
@@ -322,7 +326,7 @@ def render_svg(document_name, document_description, styles, placemarks, bounds, 
                 )
                 parts.append(attrs)
         anchor_points = placemark["coordinates"] or (placemark["rings"][0]["points"] if placemark["rings"] else [])
-        if placemark["name"] and anchor_points:
+        if labels and placemark["name"] and anchor_points:
             anchor_lon, anchor_lat = _centroid(anchor_points)
             x, y, anchor = _anchor_for(*project(anchor_lon, anchor_lat))
             parts.append(
@@ -341,7 +345,16 @@ def render_svg(document_name, document_description, styles, placemarks, bounds, 
     return "\n".join(parts) + "\n"
 
 
-def build_bundle(out_dir, kml_path):
+def build_bundle(
+    out_dir,
+    kml_path,
+    labels=True,
+    point_radius=7.0,
+    svg_name=SVG_NAME,
+    report_name=REPORT_NAME,
+    manifest_name=MANIFEST_NAME,
+    with_contact_sheet=True,
+):
     out_dir.mkdir(parents=True, exist_ok=True)
 
     tree = ET.parse(kml_path)
@@ -359,18 +372,31 @@ def build_bundle(out_dir, kml_path):
 
     kml_rel = _repo_relative(kml_path)
 
-    contact_sheet = REPO_ROOT / "assets" / "erp-icons" / CONTACT_SHEET_NAME
-    if not contact_sheet.is_file():
-        raise FileNotFoundError(f"icon contact sheet not found: {contact_sheet} - run generate-erp-icons first")
+    if with_contact_sheet:
+        contact_sheet = REPO_ROOT / "assets" / "erp-icons" / CONTACT_SHEET_NAME
+        if not contact_sheet.is_file():
+            raise FileNotFoundError(f"icon contact sheet not found: {contact_sheet} - run generate-erp-icons first")
 
     report = build_report(kml_rel, styles, placemarks)
-    svg = render_svg(document_name, document_description, styles, placemarks, report["bounds"], source_rel=kml_rel)
-    (out_dir / SVG_NAME).write_text(svg, encoding="utf-8")
-    (out_dir / REPORT_NAME).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    shutil.copyfile(contact_sheet, out_dir / CONTACT_SHEET_NAME)
+    svg = render_svg(
+        document_name,
+        document_description,
+        styles,
+        placemarks,
+        report["bounds"],
+        source_rel=kml_rel,
+        labels=labels,
+        point_radius=point_radius,
+    )
+    (out_dir / svg_name).write_text(svg, encoding="utf-8")
+    (out_dir / report_name).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    written = [svg_name, report_name]
+    if with_contact_sheet:
+        shutil.copyfile(contact_sheet, out_dir / CONTACT_SHEET_NAME)
+        written.append(CONTACT_SHEET_NAME)
 
     files = []
-    for name in sorted([SVG_NAME, REPORT_NAME, CONTACT_SHEET_NAME]):
+    for name in sorted(written):
         data = (out_dir / name).read_bytes()
         files.append(
             {
@@ -383,9 +409,34 @@ def build_bundle(out_dir, kml_path):
         "generator": "erpmap.preview",
         "generator_version": __version__,
         "source_kml": kml_rel,
+        "render_options": {"labels": labels, "point_radius": point_radius},
         "files": files,
     }
-    (out_dir / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (out_dir / manifest_name).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
+def build_all_erp_bundle(out_dir, source_kml=DEFAULT_ERP_KML):
+    regenerated = out_dir / "all-erp-preview.kml"
+    preview_map.main(["--out", str(regenerated), "--gaps-out", str(out_dir / "all-erp-gaps.md")])
+    committed_sha = hashlib.sha256(source_kml.read_bytes()).hexdigest()
+    regenerated_sha = hashlib.sha256(regenerated.read_bytes()).hexdigest()
+    manifest = build_bundle(
+        out_dir,
+        regenerated,
+        labels=False,
+        point_radius=4.0,
+        svg_name="erp-full-map.svg",
+        report_name="erp-full-map-report.json",
+        manifest_name="manifest-full.json",
+        with_contact_sheet=False,
+    )
+    status = {
+        "up_to_date": committed_sha == regenerated_sha,
+        "committed_sha256": committed_sha,
+        "regenerated_sha256": regenerated_sha,
+    }
+    (out_dir / "full-map-status.json").write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
@@ -407,13 +458,37 @@ def main(argv=None):
         default=None,
         help=f"KML to render (default: {DEFAULT_KML})",
     )
+    cli.add_argument(
+        "--no-labels",
+        action="store_true",
+        help="render markers without feature labels (city-scale maps)",
+    )
+    cli.add_argument(
+        "--point-radius",
+        type=float,
+        default=7.0,
+        help="marker radius in SVG units (default: 7.0)",
+    )
+    cli.add_argument(
+        "--svg-name",
+        default=SVG_NAME,
+        help=f"SVG file name inside the bundle (default: {SVG_NAME})",
+    )
     args = cli.parse_args(argv)
 
     out_dir = Path(args.out) if args.out else DEFAULT_OUT
     kml_path = Path(args.kml) if args.kml else DEFAULT_KML
 
-    manifest = build_bundle(out_dir, kml_path)
+    manifest = build_bundle(
+        out_dir,
+        kml_path,
+        labels=not args.no_labels,
+        point_radius=args.point_radius,
+        svg_name=args.svg_name,
+    )
     print(f"Wrote preview bundle ({len(manifest['files'])} files + {MANIFEST_NAME}) to {out_dir}")
+    full_manifest = build_all_erp_bundle(out_dir)
+    print(f"Wrote full-ERP map bundle ({len(full_manifest['files'])} files) to {out_dir}")
 
 
 if __name__ == "__main__":
