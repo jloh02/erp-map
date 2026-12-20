@@ -600,7 +600,8 @@ def _addlayer_landed(pre_ids: set):
         new_ids = current - pre_ids
         if len(new_ids) != 1:
             return None
-        if after.layers[next(iter(new_ids))].get("marker_count") != 0:
+        new_count = after.layers[next(iter(new_ids))].get("marker_count")
+        if type(new_count) is not int or new_count != 0:
             return None
         return True
 

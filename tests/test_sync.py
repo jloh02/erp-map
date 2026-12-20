@@ -1528,6 +1528,28 @@ class LayerEnsureRetireTests(unittest.TestCase):
         self.assertIn("could not confirm", str(ctx.exception))
         self.assertEqual(t._run.call_count, 3)
 
+    def test_ensure_layer_rename_429_retries_then_completes(self):
+        base = {"id": "BASE", "name": "All ERP gantries | preview", "marker_count": 55}
+        new_untitled = {"id": "NEW1", "name": "Untitled layer", "marker_count": 0}
+        new_named = {"id": "NEW1", "name": "ERP · Cars", "marker_count": 0}
+        t = _raw_transport(
+            [
+                _layer_read([base]),
+                {"aborted": None, "httpStatus": 200, "bytes": 2, "body": _addlayer_ack("NEW1")},
+                _layer_read([base, new_untitled]),
+                {"aborted": None, "httpStatus": 429},
+                _layer_read([base, new_untitled]),
+                {"aborted": None, "httpStatus": 200, "bytes": 2, "body": _ok_ack()},
+                _layer_read([base, new_named]),
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep") as sleep:
+            layer_id, note = ensure_layer(t, self.MID, self.CAR, apply=True)
+        self.assertEqual(layer_id, "NEW1")
+        self.assertIn("created and named", note)
+        self.assertEqual(t._run.call_count, 7)
+        sleep.assert_called_once()
+
     def test_retire_absent_is_a_noop(self):
         transport = _FakeTransport([_model([("L1", "x", 0)])])
         layer_id, _ = retire_base(transport, self.MID, apply=True)
