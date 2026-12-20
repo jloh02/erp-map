@@ -1,0 +1,16 @@
+name: erp-runner
+
+services:
+  erp-browser:
+    build: .
+    environment:
+      VNC_PASSWORD: ${VNC_PASSWORD:?set VNC_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:6080:6080"
+      - "127.0.0.1:9222:9222"
+    volumes:
+      - erp-profile:/config
+    restart: unless-stopped
+
+volumes:
+  erp-profile:
