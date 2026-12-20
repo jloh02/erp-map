@@ -2,64 +2,52 @@
 
 Docker environment for the dedicated-account (ERP Map SG) runner box on a Linux VPS.
 
-One service: Chromium on a virtual display, with noVNC for human interaction and
-Chrome DevTools Protocol (CDP) on loopback for automation. The GitHub Actions
-self-hosted runner itself installs on the VPS host per GitHub's docs (labels:
-`self-hosted`, `linux`, `erp`); job containers reach the browser at
-`127.0.0.1:9222` (CDP) and humans reach noVNC at `127.0.0.1:6080` through an
-SSH tunnel.
+One service: Chromium on a virtual display, with noVNC for human interaction and Chrome DevTools Protocol (CDP) for automation. The CDP listener binds to the container's own IP; the compose file publishes it on the VPS host loopback (127.0.0.1:9222) only, and noVNC likewise (127.0.0.1:6080). Reach both through an SSH tunnel; never expose either to the public internet, a reverse proxy, or a security-group rule. CDP grants full control of the signed-in session — every cookie, any-origin JavaScript — so anyone who can reach it is whoever controls the Google account.
 
-## Why CDP and not Apple Events
+## Required setup before first use
 
-`src/erpmap/browser.py` drives macOS Chrome through Apple Events. A Linux VPS
-has no Apple Events, so the box's automation backend is CDP: same in-page JS
-execution and in-tab fetch semantics, different transport. That transport does
-not exist yet; adding it is the follow-up PR once the box exists and session
-reuse is proven (below).
+Runner isolation (chosen model: public repo with strict approvals):
+
+- Register the self-hosted runner to `jloh02/erp-map` only after setting **Settings → Actions → General → Fork pull request workflows from outside collaborators → Require approval for all outside collaborators**. The default (first-time contributors only) runs established GitHub accounts immediately with no approval.
+- Never approve a run for a PR that touches `.github/` without reading the merge-ref workflow diff: a fork PR can add new workflow files, and merge-ref semantics dispatch them to this runner.
+- The box's own workflow (future live-preview) must be `push`, `workflow_dispatch`, or `schedule`-triggered — never `pull_request`.
+- Public-repo CI stays on GitHub-hosted runners. Labels are routing selectors, not access controls.
+
+Host and network:
+
+- Remote access goes through a cloudflared tunnel (outbound-only; no inbound firewall holes): route only the noVNC hostname, and put Cloudflare Access in front of it (policy: your emails, one-time PIN or IdP). noVNC's web UI is unauthenticated and the VNC password behind it is weak (obfuscated, 8-byte limit), so Access is the real gate.
+- Never route CDP (9222) through the tunnel: it has no auth, and a leaked CDP route is full session compromise. Reach CDP only from the box itself (SSH tunnel for debugging, keys only).
+- The tunnel credentials JSON under /etc/cloudflared/ is a secret on the box: it grants edge access to whatever is routed. Run cloudflared as a systemd service.
+- Cloud security group and host firewall: deny inbound 6080 and 9222; allow SSH only (keys only, no passwords; restrict source addresses where practical). With an outbound-only tunnel no inbound holes are needed at all.
+- Verify externally that nothing listens publicly and that loopback binds are what they appear (`ss -ltn` plus an external probe).
+- Docker daemon access equals root on the box; restrict it to trusted operators.
 
 ## Bring-up
 
 ```sh
 cd runner
-printf 'VNC_PASSWORD=%s\n' '<a strong password>' > .env   # never commit .env
+(umask 077; read -rs VNC_PW; printf 'VNC_PASSWORD=%s\n' "$VNC_PW" > .env)
 docker compose up -d --build
-ssh -L 6080:localhost:6080 -L 9222:localhost:9222 <vps>
 ```
 
-Open `http://localhost:6080` in a browser on your machine (noVNC), sign in to
-Google **once** as ERP Map SG in the Chromium window. The profile persists in
-the `erp-profile` Docker volume, so the session survives container restarts.
-Close the VNC session afterwards; the browser keeps running.
+noVNC is reached through your cloudflared hostname (behind Cloudflare Access); for CDP debugging only, `ssh -L 9222:localhost:9222 <vps>` (keys only). `.env` stays mode 600 and out of git (`.gitignore` covers `.env`); the entrypoint unsets `VNC_PASSWORD` after provisioning. Open the noVNC hostname and sign in once as ERP Map SG in the Chromium window; the profile persists in the `erp-profile` volume across restarts. The VNC password is stored by x11vnc as an obfuscated credential with an 8-byte limit — it is not a modern hash; Cloudflare Access plus SSH is the real authentication boundary. Changing `.env` does not rotate `/config/vncpasswd`: rotate by running `x11vnc -storepasswd` inside the container, or deleting the file and restarting.
+
+Inside the container, `/config` and the profile are 0700, `vncpasswd` 0600, and Chromium runs as the unprivileged `erp` user with its sandbox (never `--no-sandbox`).
 
 ## Verify session reuse (the gating experiment)
 
-From the VPS host (or any container on the compose network):
+From the VPS host: `curl -s http://127.0.0.1:9222/json/version` (CDP alive on host loopback). Then confirm the editor accepts a programmatic CDP session on the persisted profile: open `https://www.google.com/maps/d/u/0/` over CDP and check the signed-in dashboard renders rather than redirecting to sign-in. That yes/no gates the CDP transport PR and fully programmatic creation.
 
-```sh
-curl -s http://127.0.0.1:9222/json/version   # CDP endpoint alive
-```
+Note: `src/erpmap/browser.py` is Apple Events (macOS-only); the CDP transport does not exist yet. Until it does, nothing on this box is automated, and "jobs reach 127.0.0.1:9222" is a future claim — host loopback, a trust boundary runner jobs share.
 
-Then confirm the editor accepts a programmatic CDP session on the persisted
-profile: open `https://www.google.com/maps/d/u/0/` over CDP and check the
-signed-in dashboard renders (not a sign-in redirect). This is the yes/no gate
-for the CDP transport PR and for fully programmatic map creation.
+## Supply chain and recovery
 
-## Trust model
+The base image is pinned by digest (`debian:bookworm-slim@sha256:89752e4c…ab5b`, amd64). Rebuild on a reviewed schedule for browser and OS security updates, and re-test the sandbox and CDP after each. Protect profile backups as session credentials.
 
-- noVNC (6080) and CDP (9222) bind to `127.0.0.1` only; reach them via SSH
-  tunnel. Never expose them publicly; CDP grants full browser control.
-- The VNC password is hashed into the profile volume at first boot; `.env`
-  stays untracked (gitignore covers `.env`).
-- No Google credentials live in this repository. The only identity on the box
-  is the browser profile in `erp-profile`, owned by ERP Map SG.
-- The runner registration token belongs in the host runner's config
-  (`~/.config/github-runner/` or the runner's `.env` on the host), never here.
+Incident response on suspected compromise: revoke ERP Map SG sessions (myaccount.google.com → Security), rotate the VNC password, rebuild host and runner, review all map changes, and treat any profile-volume or CDP exposure as full account compromise. Map data loss is recoverable from the repo's KML (`erpmap-sync --from-kml`), which is why KML stays authoritative.
 
 ## Follow-ups after the box is proven
 
-1. CDP transport for `erpmap` / `erpmap-sync` (`--transport cdp`), mirroring
-   the Apple Events interface (evaluate JS, run in-tab fetches).
-2. Change `.github/workflows/live-preview.yml` `runs-on` to the Linux runner
-   labels (workflow edits are gated for the agent; a human applies them).
-3. Optional: fully programmatic creation via raw `POST /new` replay once the
-   client-built `at` token extraction is settled; clicks become unnecessary.
+1. CDP transport for `erpmap` / `erpmap-sync` (`--transport cdp`), mirroring the Apple Events interface.
+2. The box's live-preview workflow (push/dispatch only) — a human applies the workflow edit; workflow edits are gated for the agent.
+3. Optional fully programmatic creation via raw `POST /new` replay once the client-built `at` token extraction is settled.
