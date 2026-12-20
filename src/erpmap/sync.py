@@ -585,7 +585,11 @@ def _icon_matches(live: dict | None, sha, anchor, scale) -> bool:
     if tuple(live.get("anchor") or ()) != tuple(anchor or ()):
         return False
     live_scale = live.get("scale")
-    return type(live_scale) in (int, float) and abs(float(live_scale) - scale) <= 1e-9
+    if scale is None:
+        return live_scale is None
+    if type(live_scale) not in (int, float):
+        return False
+    return abs(float(live_scale) - scale) <= 1e-9
 
 
 def _icon_pin(live_icon: dict | None) -> dict:

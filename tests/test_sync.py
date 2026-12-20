@@ -37,6 +37,7 @@ from erpmap.sync import (
     SyncError,
     SyncPlan,
     _batch_landed,
+    _icon_matches,
     _icon_pin,
     _require_model,
     _wire_test_features,
@@ -2668,6 +2669,12 @@ class BatchLandedTests(unittest.TestCase):
         self.assertEqual(_icon_pin(None), {"sha": None, "anchor": None, "scale": None})
         live = {"sha": "0" * 64, "anchor": [0, 0], "scale": 1.0}
         self.assertEqual(_icon_pin(live), {"sha": "0" * 64, "anchor": [0, 0], "scale": 1.0})
+
+    def test_icon_matches_tolerates_absent_scale(self):
+        live = {"sha": "0" * 64, "anchor": [0, 0]}
+        self.assertTrue(_icon_matches(live, "0" * 64, [0, 0], None))
+        self.assertFalse(_icon_matches({"sha": "0" * 64, "anchor": [0, 0], "scale": 1.0}, "0" * 64, [0, 0], None))
+        self.assertFalse(_icon_matches(live, "0" * 64, [0, 0], 1.0))
 
 
 class EmbeddedJsExecutableTests(unittest.TestCase):
