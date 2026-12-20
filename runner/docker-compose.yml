@@ -12,5 +12,14 @@ services:
       - erp-profile:/config
     restart: unless-stopped
 
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.1@sha256:28b1b51bc44446fafe254b37cd12b024f417a4e48a4b3c136620c2b93cdb0064
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    depends_on:
+      - erp-browser
+    restart: unless-stopped
+
 volumes:
   erp-profile:
