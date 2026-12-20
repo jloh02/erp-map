@@ -138,6 +138,14 @@ history as compromised and rotate whatever the material exposes.
   `tests/test_no_comments.py` runs the ban checker over the whole repo.
 - New behaviour gets a test in the same PR. Determinism claims (byte-stable
   outputs) are tested, not asserted in prose.
+- **Map-facing changes are validated end to end on the test layer.** The unit
+  suite proves the logic; it cannot prove a change lands correctly in the
+  editor. Anything that affects what appears on a map is deployed start to
+  finish before it counts as done: `erpmap-sync plan` (the read-only diff)
+  against a dedicated My Maps test map, then `apply`, then confirm the real
+  markers and descriptions. The test map's map/layer IDs are session
+  material — local-only, never committed (see Privacy hygiene) — and `apply`
+  stays human-gated.
 
 ## Naming and style
 
