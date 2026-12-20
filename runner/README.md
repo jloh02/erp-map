@@ -15,7 +15,10 @@ Runner isolation (chosen model: public repo with strict approvals):
 
 Host and network:
 
-- Cloud security group and host firewall: deny inbound 6080 and 9222; allow SSH only (keys only, no passwords; restrict source addresses where practical).
+- Remote access goes through a cloudflared tunnel (outbound-only; no inbound firewall holes): route only the noVNC hostname, and put Cloudflare Access in front of it (policy: your emails, one-time PIN or IdP). noVNC's web UI is unauthenticated and the VNC password behind it is weak (obfuscated, 8-byte limit), so Access is the real gate.
+- Never route CDP (9222) through the tunnel: it has no auth, and a leaked CDP route is full session compromise. Reach CDP only from the box itself (SSH tunnel for debugging, keys only).
+- The tunnel credentials JSON under /etc/cloudflared/ is a secret on the box: it grants edge access to whatever is routed. Run cloudflared as a systemd service.
+- Cloud security group and host firewall: deny inbound 6080 and 9222; allow SSH only (keys only, no passwords; restrict source addresses where practical). With an outbound-only tunnel no inbound holes are needed at all.
 - Verify externally that nothing listens publicly and that loopback binds are what they appear (`ss -ltn` plus an external probe).
 - Docker daemon access equals root on the box; restrict it to trusted operators.
 
@@ -25,10 +28,9 @@ Host and network:
 cd runner
 (umask 077; read -rs VNC_PW; printf 'VNC_PASSWORD=%s\n' "$VNC_PW" > .env)
 docker compose up -d --build
-ssh -L 6080:localhost:6080 -L 9222:localhost:9222 <vps>
 ```
 
-`.env` stays mode 600 and out of git (`.gitignore` covers `.env`); the entrypoint unsets `VNC_PASSWORD` after provisioning. Open `http://localhost:6080` (noVNC) and sign in once as ERP Map SG in the Chromium window; the profile persists in the `erp-profile` volume across restarts. The VNC password is stored by x11vnc as an obfuscated credential with an 8-byte limit — it is not a modern hash; SSH is the primary authentication boundary. Changing `.env` does not rotate `/config/vncpasswd`: rotate by running `x11vnc -storepasswd` inside the container, or deleting the file and restarting.
+noVNC is reached through your cloudflared hostname (behind Cloudflare Access); for CDP debugging only, `ssh -L 9222:localhost:9222 <vps>` (keys only). `.env` stays mode 600 and out of git (`.gitignore` covers `.env`); the entrypoint unsets `VNC_PASSWORD` after provisioning. Open the noVNC hostname and sign in once as ERP Map SG in the Chromium window; the profile persists in the `erp-profile` volume across restarts. The VNC password is stored by x11vnc as an obfuscated credential with an 8-byte limit — it is not a modern hash; Cloudflare Access plus SSH is the real authentication boundary. Changing `.env` does not rotate `/config/vncpasswd`: rotate by running `x11vnc -storepasswd` inside the container, or deleting the file and restarting.
 
 Inside the container, `/config` and the profile are 0700, `vncpasswd` 0600, and Chromium runs as the unprivileged `erp` user with its sandbox (never `--no-sandbox`).
 
