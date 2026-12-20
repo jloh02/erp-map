@@ -592,6 +592,21 @@ def _icon_matches(live: dict | None, sha, anchor, scale) -> bool:
     return abs(float(live_scale) - scale) <= 1e-9
 
 
+def _addlayer_landed(pre_ids: set):
+    def addlayer_landed(after: LiveModel):
+        current = set(after.layers)
+        if current == pre_ids:
+            return False
+        new_ids = current - pre_ids
+        if len(new_ids) != 1:
+            return None
+        if after.layers[next(iter(new_ids))].get("marker_count") != 0:
+            return None
+        return True
+
+    return addlayer_landed
+
+
 def _icon_pin(live_icon: dict | None) -> dict:
     if live_icon is None:
         return {"sha": None, "anchor": None, "scale": None}
@@ -1213,10 +1228,24 @@ class BrowserTransport:
                     )
                 if target_layer is not None:
                     state = self._reconcile_landed(
-                        landed, expect_protected, target_layer, expect_inventory, expect_names
+                        landed,
+                        expect_protected,
+                        target_layer,
+                        expect_inventory,
+                        expect_names,
+                        expect_inventory,
+                        expect_names,
                     )
                 else:
-                    state = self._reconcile_landed(landed, expect_protected, target_layer, post_inventory, post_names)
+                    state = self._reconcile_landed(
+                        landed,
+                        expect_protected,
+                        target_layer,
+                        expect_inventory,
+                        expect_names,
+                        post_inventory,
+                        post_names,
+                    )
                 if state is True:
                     return {"aborted": None, "httpStatus": 200, "bytes": 0, "body": "", "reconciled": True}
                 if state is False:
@@ -1239,8 +1268,10 @@ class BrowserTransport:
         landed: Callable[[LiveModel], bool | None],
         expect_protected: dict,
         target_layer: str | None,
-        expect_inventory: list | None = None,
-        expect_names: dict | None = None,
+        pre_inventory: list | None = None,
+        pre_names: dict | None = None,
+        post_inventory: list | None = None,
+        post_names: dict | None = None,
     ):
         try:
             after = self.read_model(target_layer)
@@ -1256,16 +1287,17 @@ class BrowserTransport:
             layer = after.layers.get(layer_id)
             if layer is None or layer.get("marker_count") != count:
                 return None
-        if expect_inventory is not None and _verify_inventory(after, set(expect_inventory), "during reconciliation"):
-            return None
-        if expect_names is not None:
-            for layer_id, name in expect_names.items():
-                layer = after.layers.get(layer_id)
-                if layer is None or layer.get("name") != name:
-                    return None
         state = landed(after)
         if state is None:
             return None
+        inventory, names = (post_inventory, post_names) if state else (pre_inventory, pre_names)
+        if inventory is not None and _verify_inventory(after, set(inventory), "during reconciliation"):
+            return None
+        if names is not None:
+            for layer_id, name in names.items():
+                layer = after.layers.get(layer_id)
+                if layer is None or layer.get("name") != name:
+                    return None
         return bool(state)
 
     def write_layer(
@@ -1389,7 +1421,7 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
     add = transport.write_layer(
         encode_request(map_id, proto, [lv_addlayer(map_id, 1)]),
         protect,
-        landed=lambda after: bool(set(after.layers) - pre_ids),
+        landed=_addlayer_landed(pre_ids),
         expect_names=pre_names,
         expect_inventory=sorted(pre_ids),
         post_names=pre_names,

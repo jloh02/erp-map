@@ -36,6 +36,7 @@ from erpmap.sync import (
     LiveModel,
     SyncError,
     SyncPlan,
+    _addlayer_landed,
     _batch_landed,
     _icon_matches,
     _icon_pin,
@@ -1897,6 +1898,122 @@ class WriteBackoffTests(unittest.TestCase):
             )
         self.assertEqual(t._run.call_count, 2)
 
+    def test_reconcile_unlanded_rename_retries_on_exact_pre_state(self):
+        t = self._transport()
+        t._run = mock.Mock(
+            side_effect=[
+                {"aborted": None, "httpStatus": 429},
+                self._read_result([("NEW1", "Untitled layer", 0), ("KEEP", "k", 4)]),
+                {"aborted": None, "httpStatus": 200, "body": "ok"},
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep") as sleep:
+            result = t.write(
+                [1, 2],
+                None,
+                None,
+                {},
+                landed=lambda after: (after.layers.get("NEW1") or {}).get("name") == "ERP · Cars",
+                expect_names={"NEW1": "Untitled layer", "KEEP": "k"},
+                expect_inventory=["KEEP", "NEW1"],
+                post_names={"NEW1": "ERP · Cars", "KEEP": "k"},
+                post_inventory=["KEEP", "NEW1"],
+            )
+        self.assertEqual(result["httpStatus"], 200)
+        self.assertNotIn("reconciled", result)
+        self.assertEqual(t._run.call_count, 3)
+        sleep.assert_called_once()
+
+    def test_reconcile_divergent_rename_is_indeterminate(self):
+        t = self._transport()
+        t._run = mock.Mock(
+            side_effect=[
+                {"aborted": None, "httpStatus": 429},
+                self._read_result([("NEW1", "someone-elses-name", 0), ("KEEP", "k", 4)]),
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t.write(
+                [1, 2],
+                None,
+                None,
+                {},
+                landed=lambda after: (after.layers.get("NEW1") or {}).get("name") == "ERP · Cars",
+                expect_names={"NEW1": "Untitled layer", "KEEP": "k"},
+                expect_inventory=["KEEP", "NEW1"],
+                post_names={"NEW1": "ERP · Cars", "KEEP": "k"},
+                post_inventory=["KEEP", "NEW1"],
+            )
+        self.assertEqual(t._run.call_count, 2)
+
+    def test_reconcile_unlanded_delete_retries_on_exact_pre_state(self):
+        t = self._transport()
+        t._run = mock.Mock(
+            side_effect=[
+                {"aborted": None, "httpStatus": 429},
+                self._read_result([("T1", "Test", 3), ("B", "base", 5)]),
+                {"aborted": None, "httpStatus": 200, "body": "ok"},
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep"):
+            result = t.write(
+                [1, 2],
+                None,
+                None,
+                {},
+                landed=lambda after: "T1" not in after.layers,
+                expect_names={"T1": "Test", "B": "base"},
+                expect_inventory=["B", "T1"],
+                post_names={"B": "base"},
+                post_inventory=["B"],
+            )
+        self.assertEqual(result["httpStatus"], 200)
+        self.assertNotIn("reconciled", result)
+        self.assertEqual(t._run.call_count, 3)
+
+    def test_reconcile_landed_delete_reconciles_on_exact_post_state(self):
+        t = self._transport()
+        t._run = mock.Mock(
+            side_effect=[
+                {"aborted": None, "httpStatus": 429},
+                self._read_result([("B", "base", 5)]),
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep"):
+            result = t.write(
+                [1, 2],
+                None,
+                None,
+                {},
+                landed=lambda after: "T1" not in after.layers,
+                expect_names={"T1": "Test", "B": "base"},
+                expect_inventory=["B", "T1"],
+                post_names={"B": "base"},
+                post_inventory=["B"],
+            )
+        self.assertTrue(result["reconciled"])
+        self.assertEqual(t._run.call_count, 2)
+
+    def test_reconcile_landed_delete_with_extra_layer_is_indeterminate(self):
+        t = self._transport()
+        t._run = mock.Mock(
+            side_effect=[
+                {"aborted": None, "httpStatus": 429},
+                self._read_result([("B", "base", 5), ("EXTRA", "x", 0)]),
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t.write(
+                [1, 2],
+                None,
+                None,
+                {},
+                landed=lambda after: "T1" not in after.layers,
+                post_names={"B": "base"},
+                post_inventory=["B"],
+            )
+        self.assertEqual(t._run.call_count, 2)
+
     def test_write_fills_attr_pins(self):
         t = self._transport()
         seen = []
@@ -2675,6 +2792,24 @@ class BatchLandedTests(unittest.TestCase):
         self.assertTrue(_icon_matches(live, "0" * 64, [0, 0], None))
         self.assertFalse(_icon_matches({"sha": "0" * 64, "anchor": [0, 0], "scale": 1.0}, "0" * 64, [0, 0], None))
         self.assertFalse(_icon_matches(live, "0" * 64, [0, 0], 1.0))
+
+    def test_addlayer_landed_predicate_shapes(self):
+        pred = _addlayer_landed({"KEEP"})
+
+        def model(layers):
+            return LiveModel(
+                http_status=200,
+                token_present=True,
+                map_id_ok=True,
+                proto=2,
+                errors=[],
+                layers={lid: {"name": nm, "marker_count": mc} for lid, nm, mc in layers},
+            )
+
+        self.assertFalse(pred(model([("KEEP", "k", 4)])))
+        self.assertTrue(pred(model([("KEEP", "k", 4), ("NEW1", "Untitled layer", 0)])))
+        self.assertIsNone(pred(model([("KEEP", "k", 4), ("NEW1", "Untitled layer", 0), ("NEW2", "Untitled layer", 0)])))
+        self.assertIsNone(pred(model([("KEEP", "k", 4), ("NEW1", "Untitled layer", 3)])))
 
 
 class EmbeddedJsExecutableTests(unittest.TestCase):
