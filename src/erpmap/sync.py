@@ -1769,7 +1769,7 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
 
     batches = build_batches(plan, args.batch_size)
     attr_keys = {"name": NAME_KEY, "description": DESCRIPTION_KEY, "rate": RATE_KEY}
-    pre_icons = live.get("icons", {})
+    pre_icons = dict(live.get("icons", {}))
     for index, batch in enumerate(batches, 1):
         expect_target = len(expected_ids)
         wire = batch_request(args.map_id, model.proto, args.layer, batch)

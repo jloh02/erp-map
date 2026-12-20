@@ -1327,7 +1327,14 @@ class _FakeTransport:
         post_inventory=None,
     ):
         self.write_calls.append((wire, expect_protected, landed))
-        self.write_meta.append({"expect_names": expect_names, "expect_inventory": expect_inventory})
+        self.write_meta.append(
+            {
+                "expect_names": expect_names,
+                "expect_inventory": expect_inventory,
+                "post_names": post_names,
+                "post_inventory": post_inventory,
+            }
+        )
         body = self.acks.pop(0) if self.acks else _ok_ack()
         return {"aborted": None, "httpStatus": 200, "bytes": len(body), "body": body}
 
@@ -1382,6 +1389,11 @@ class LayerEnsureRetireTests(unittest.TestCase):
         self.assertIn("BASE", add_prot)
         ren_wire, _, _ = transport.write_calls[1]
         self.assertEqual(ren_wire[30][0][11], ["NEW1", "ERP · Cars"])
+        add_meta, ren_meta = transport.write_meta
+        self.assertEqual(add_meta["post_names"], {"BASE": "All ERP gantries | preview"})
+        self.assertIsNone(add_meta["post_inventory"])
+        self.assertEqual(ren_meta["post_inventory"], ["BASE", "NEW1"])
+        self.assertEqual(ren_meta["post_names"], {"BASE": "All ERP gantries | preview", "NEW1": "ERP · Cars"})
 
     def test_ensure_rename_drop_reports_orphan_layer(self):
         before = _model([("BASE", "All ERP gantries | preview", 55)])
@@ -2114,6 +2126,74 @@ class DeleteLayersTests(unittest.TestCase):
             delete_layers(transport, self.MID, ["Test"], apply=True)
         self.assertIn("inventory", str(ctx.exception))
 
+    def _raw_transport(self, side_effect):
+        t = BrowserTransport.__new__(BrowserTransport)
+        t.map_id = "m"
+        t.timeout = 1
+        t._run = mock.Mock(side_effect=side_effect)
+        return t
+
+    def _layer_read(self, layers):
+        return {
+            "httpStatus": 200,
+            "tokenPresent": True,
+            "mapIdOk": True,
+            "proto": 2,
+            "errors": [],
+            "layers": layers,
+        }
+
+    def test_delete_layers_retries_unlanded_429(self):
+        initial = self._layer_read(
+            [
+                {"id": "T1", "name": "Test", "marker_count": 3},
+                {"id": "B", "name": "base", "marker_count": 5},
+            ]
+        )
+        after = self._layer_read([{"id": "B", "name": "base", "marker_count": 5}])
+        t = self._raw_transport(
+            [
+                initial,
+                initial,
+                {"aborted": None, "httpStatus": 429},
+                initial,
+                {"aborted": None, "httpStatus": 200, "bytes": 2, "body": _ok_ack()},
+                after,
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep") as sleep:
+            resolved, not_found = delete_layers(t, self.MID, ["Test"], apply=True)
+        self.assertEqual(resolved, [("Test", "T1")])
+        self.assertEqual(not_found, [])
+        self.assertEqual(t._run.call_count, 6)
+        sleep.assert_called_once()
+
+    def test_delete_layers_stops_on_renamed_retained_layer(self):
+        initial = self._layer_read(
+            [
+                {"id": "T1", "name": "Test", "marker_count": 3},
+                {"id": "B", "name": "base", "marker_count": 5},
+            ]
+        )
+        renamed = self._layer_read(
+            [
+                {"id": "T1", "name": "Test", "marker_count": 3},
+                {"id": "B", "name": "renamed", "marker_count": 5},
+            ]
+        )
+        t = self._raw_transport(
+            [
+                initial,
+                initial,
+                {"aborted": None, "httpStatus": 429},
+                renamed,
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError) as ctx:
+            delete_layers(t, self.MID, ["Test"], apply=True)
+        self.assertIn("could not confirm", str(ctx.exception))
+        self.assertEqual(t._run.call_count, 4)
+
     def test_apply_skips_already_gone_layer(self):
         initial = _model([("T1", "Test", 0), ("B", "base", 5)])
         gone = _model([("B", "base", 5)])
@@ -2613,6 +2693,8 @@ class GateParameterTests(unittest.TestCase):
             self.assertEqual(meta["expect_names"][f"L-{key}"], layer_name(key))
         self.assertEqual(meta["expect_names"]["BASE"], "All ERP gantries | preview")
         self.assertEqual(meta["expect_inventory"], sorted(lid for lid, _, _ in layers))
+        self.assertEqual(meta["post_inventory"], sorted(lid for lid, _, _ in layers if lid != "BASE"))
+        self.assertEqual(meta["post_names"], {lid: nm for lid, nm, _ in layers if lid != "BASE"})
 
     def test_delete_pins_target_name_and_inventory(self):
         initial = _model([("T1", "Test", 3), ("B", "base", 5)])
@@ -2622,6 +2704,8 @@ class GateParameterTests(unittest.TestCase):
         meta = transport.write_meta[0]
         self.assertEqual(meta["expect_names"], {"T1": "Test", "B": "base"})
         self.assertEqual(meta["expect_inventory"], ["B", "T1"])
+        self.assertEqual(meta["post_inventory"], ["B"])
+        self.assertEqual(meta["post_names"], {"B": "base"})
 
 
 class EmbeddedJsGuardTests(unittest.TestCase):
