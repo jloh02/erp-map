@@ -1175,6 +1175,8 @@ class BrowserTransport:
         expect_attrs: dict | None = None,
         expect_icons: dict | None = None,
         expect_marker_ids: list | None = None,
+        post_names: dict | None = None,
+        post_inventory: list | None = None,
     ) -> dict:
         js = self._fill(
             WRITE_JS,
@@ -1205,7 +1207,12 @@ class BrowserTransport:
                         "write POST returned HTTP 429; a mutation with no reconciliation predicate cannot be "
                         "replayed safely - inspect the map in plan mode before retrying"
                     )
-                state = self._reconcile_landed(landed, expect_protected, target_layer)
+                if target_layer is not None:
+                    state = self._reconcile_landed(
+                        landed, expect_protected, target_layer, expect_inventory, expect_names
+                    )
+                else:
+                    state = self._reconcile_landed(landed, expect_protected, target_layer, post_inventory, post_names)
                 if state is True:
                     return {"aborted": None, "httpStatus": 200, "bytes": 0, "body": "", "reconciled": True}
                 if state is False:
@@ -1224,7 +1231,12 @@ class BrowserTransport:
             return result
 
     def _reconcile_landed(
-        self, landed: Callable[[LiveModel], bool | None], expect_protected: dict, target_layer: str | None
+        self,
+        landed: Callable[[LiveModel], bool | None],
+        expect_protected: dict,
+        target_layer: str | None,
+        expect_inventory: list | None = None,
+        expect_names: dict | None = None,
     ):
         try:
             after = self.read_model(target_layer)
@@ -1240,6 +1252,13 @@ class BrowserTransport:
             layer = after.layers.get(layer_id)
             if layer is None or layer.get("marker_count") != count:
                 return None
+        if expect_inventory is not None and _verify_inventory(after, set(expect_inventory), "during reconciliation"):
+            return None
+        if expect_names is not None:
+            for layer_id, name in expect_names.items():
+                layer = after.layers.get(layer_id)
+                if layer is None or layer.get("name") != name:
+                    return None
         state = landed(after)
         if state is None:
             return None
@@ -1252,6 +1271,8 @@ class BrowserTransport:
         landed: Callable[[LiveModel], bool | None] | None = None,
         expect_names: dict | None = None,
         expect_inventory: list | None = None,
+        post_names: dict | None = None,
+        post_inventory: list | None = None,
     ) -> dict:
         return self.write(
             wire,
@@ -1261,6 +1282,8 @@ class BrowserTransport:
             landed=landed,
             expect_names=expect_names,
             expect_inventory=expect_inventory,
+            post_names=post_names,
+            post_inventory=post_inventory,
         )
 
     def export(self) -> dict:
@@ -1365,6 +1388,7 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
         landed=lambda after: bool(set(after.layers) - pre_ids),
         expect_names=pre_names,
         expect_inventory=sorted(pre_ids),
+        post_names=pre_names,
     )
     ok, ack_id, detail = parse_addlayer_ack(add.get("body", ""))
     after_add = transport.read_model(None)
@@ -1409,6 +1433,8 @@ def ensure_layer(transport: BrowserTransport, map_id: str, class_key: str, apply
             landed=rename_landed,
             expect_names={**pre_names, new_id: observed_name},
             expect_inventory=sorted(pre_ids | {new_id}),
+            post_inventory=sorted(pre_ids | {new_id}),
+            post_names={**pre_names, new_id: name},
         )
     except SyncError as error:
         raise SyncError(
@@ -1476,6 +1502,8 @@ def retire_base(
         landed=lambda after, lid=base_id: lid not in after.layers,
         expect_names=expect_names,
         expect_inventory=sorted(model.layers),
+        post_inventory=sorted(set(model.layers) - {base_id}),
+        post_names={lid: layer.get("name") for lid, layer in model.layers.items() if lid != base_id},
     )
     ok, detail = parse_mutate_ack(result.get("body", ""))
     if not ok and not result.get("reconciled"):
@@ -1586,6 +1614,8 @@ def delete_layers(transport: BrowserTransport, map_id: str, targets: list[str], 
             landed=lambda after, lid=layer_id: lid not in after.layers,
             expect_names={lid: layer.get("name") for lid, layer in current.layers.items()},
             expect_inventory=sorted(current.layers),
+            post_inventory=sorted(set(current.layers) - {layer_id}),
+            post_names={lid: layer.get("name") for lid, layer in current.layers.items() if lid != layer_id},
         )
         ok, detail = parse_mutate_ack(result.get("body", ""))
         if not ok and not result.get("reconciled"):
@@ -1759,7 +1789,16 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
         if problems:
             return 1
         print(f"batch {index}: readback ok (target {after.target(args.layer)['marker_count']} markers)")
-        pre_icons = (after.target(args.layer) or {}).get("icons", {})
+        after_icons = (after.target(args.layer) or {}).get("icons", {})
+        if batch.op == "delete":
+            for feature_id in batch.items:
+                pre_icons.pop(feature_id, None)
+        elif batch.op == "add":
+            for feature in batch.items:
+                pre_icons[feature.id] = after_icons.get(feature.id)
+        elif batch.op == "style":
+            for feature_id, _icon in batch.items:
+                pre_icons[feature_id] = after_icons.get(feature_id)
 
     post_export = transport.export()
     pre_names, post_names = set(pre_export["names"]), set(post_export["names"])

@@ -1314,7 +1314,16 @@ class _FakeTransport:
             return self._models.pop(0)
         return self._models[0]
 
-    def write_layer(self, wire, expect_protected, landed=None, expect_names=None, expect_inventory=None):
+    def write_layer(
+        self,
+        wire,
+        expect_protected,
+        landed=None,
+        expect_names=None,
+        expect_inventory=None,
+        post_names=None,
+        post_inventory=None,
+    ):
         self.write_calls.append((wire, expect_protected, landed))
         self.write_meta.append({"expect_names": expect_names, "expect_inventory": expect_inventory})
         body = self.acks.pop(0) if self.acks else _ok_ack()
@@ -1868,6 +1877,25 @@ class WriteBackoffTests(unittest.TestCase):
             t2.write([1, 2], "L", 0, {"KEEP": 4}, landed=delete_pred)
         self.assertEqual(t2._run.call_count, 2)
 
+    def test_reconcile_stops_on_protected_rename(self):
+        t = self._transport()
+        feature = Feature(id="f1", name="N", description="D", point=(103.85, 1.3))
+        pred = _batch_landed(Batch("add", [feature]), "L", set())
+        marker = live_marker("f1", name="N", description="D", geo=point_geo(1.3, 103.85))
+        read = self._target_read_result("L", markers=[marker], extra_layers=[("KEEP", "renamed", 4)])
+        t._run = mock.Mock(side_effect=[{"aborted": None, "httpStatus": 429}, read])
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError):
+            t.write(
+                [1, 2],
+                "L",
+                1,
+                {},
+                expect_names={"KEEP": "k"},
+                expect_inventory=["L", "KEEP"],
+                landed=pred,
+            )
+        self.assertEqual(t._run.call_count, 2)
+
     def test_write_fills_attr_pins(self):
         t = self._transport()
         seen = []
@@ -2144,6 +2172,44 @@ class RunApplyTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("drifted", err.getvalue())
 
+    def test_style_pin_survives_unrelated_batch_refresh(self):
+        icon = IconSpec(b64=base64.b64encode(PNG_1X1).decode(), anchor=(0, 0), scale=1.0, source="x.png")
+        old_sha = "0" * 64
+        concurrent = {"len": 4, "sha": "1" * 64, "anchor": [0, 0], "scale": 1.0}
+        f1_marker = live_marker("f1", name="f1", description="d", geo=point_geo(1.3, 103.85))
+        f2_marker = live_marker("f2", name="f2", description="d", geo=point_geo(1.3, 103.85))
+        initial = make_model(
+            [
+                target_layer(
+                    markers=[f1_marker],
+                    icons={"f1": {"len": 4, "sha": old_sha, "anchor": [0, 0], "scale": 1.0}},
+                ),
+                protected_layer(),
+            ]
+        )
+        after_add = make_model(
+            [target_layer(markers=[f1_marker, f2_marker], icons={"f1": concurrent}), protected_layer()]
+        )
+        after_style = make_model(
+            [
+                target_layer(
+                    markers=[f1_marker, f2_marker],
+                    icons={"f1": {"len": len(icon.b64), "sha": icon.sha256, "anchor": [0, 0], "scale": 1.0}},
+                ),
+                protected_layer(),
+            ]
+        )
+        feature1 = Feature(id="f1", name="f1", description="d", point=(103.85, 1.3), icon=icon)
+        feature2 = Feature(id="f2", name="f2", description="d", point=(103.85, 1.3))
+        transport = self.transport([initial, after_add, after_style, after_style])
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = run_apply(self.args(), transport, [feature1, feature2])
+        self.assertEqual(code, 0)
+        calls = transport.write_calls
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["expect_marker_ids"], ["f1"])
+        self.assertEqual(calls[1]["expect_icons"], {"f1": {"sha": old_sha, "anchor": [0, 0], "scale": 1.0}})
+
     def test_update_batch_pins_pre_write_attr_values(self):
         initial = make_model(
             [
@@ -2369,7 +2435,16 @@ class EnsureAdoptTests(unittest.TestCase):
         after_add = _model([("BASE", "All ERP gantries | preview", 55), ("NEW1", "Untitled layer", 0)])
 
         class ReconcilingTransport(_FakeTransport):
-            def write_layer(self, wire, expect_protected, landed=None, expect_names=None, expect_inventory=None):
+            def write_layer(
+                self,
+                wire,
+                expect_protected,
+                landed=None,
+                expect_names=None,
+                expect_inventory=None,
+                post_names=None,
+                post_inventory=None,
+            ):
                 self.write_calls.append((wire, expect_protected, landed))
                 return {"aborted": None, "httpStatus": 200, "bytes": 0, "body": "", "reconciled": True}
 
@@ -2384,7 +2459,16 @@ class EnsureAdoptTests(unittest.TestCase):
         after_add = _model([("BASE", "All ERP gantries | preview", 55), ("NEW1", "Untitled layer", 0)])
 
         class FailingRenameTransport(_FakeTransport):
-            def write_layer(self, wire, expect_protected, landed=None, expect_names=None, expect_inventory=None):
+            def write_layer(
+                self,
+                wire,
+                expect_protected,
+                landed=None,
+                expect_names=None,
+                expect_inventory=None,
+                post_names=None,
+                post_inventory=None,
+            ):
                 self.write_calls.append((wire, expect_protected, landed))
                 if len(self.write_calls) == 1:
                     body = _addlayer_ack("NEW1")
