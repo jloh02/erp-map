@@ -1,0 +1,95 @@
+name: Preview embed
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: preview-embed-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  embed:
+    if: github.event.action != 'closed'
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Render bundle
+        run: python -m erpmap.preview --out preview-bundle
+      - name: Publish render branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan preview-render
+          git rm -rf . --quiet
+          mkdir -p pr-${{ github.event.pull_request.number }}
+          cp preview-bundle/erp-full-map.svg pr-${{ github.event.pull_request.number }}/erp-full-map.svg
+          cp preview-bundle/directional-gantry.svg pr-${{ github.event.pull_request.number }}/directional-gantry.svg
+          git add pr-${{ github.event.pull_request.number }}
+          git commit -m "preview render for PR ${{ github.event.pull_request.number }}"
+          git push --force origin HEAD:preview-render/pr-${{ github.event.pull_request.number }}
+      - name: Comment on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = "<!-- erp-preview-embed -->";
+            const n = context.issue.number;
+            const base = "https://raw.githubusercontent.com/${{ github.repository }}/preview-render/pr-";
+            const body = [
+              marker,
+              "**Preview map for this PR** (refreshed on every push):",
+              "",
+              `![full-ERP preview map](${base}${n}/pr-${n}/erp-full-map.svg)`,
+              `![example gantry detail](${base}${n}/pr-${n}/directional-gantry.svg)`,
+              "",
+            ].join("\n");
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: n,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: n,
+                body,
+              });
+            }
+      - name: Write job summary
+        run: |
+          {
+            echo "## Preview embed"
+            echo ""
+            echo "![full-ERP preview map](https://raw.githubusercontent.com/${{ github.repository }}/preview-render/pr-${{ github.event.pull_request.number }}/pr-${{ github.event.pull_request.number }}/erp-full-map.svg)"
+          } >> "$GITHUB_STEP_SUMMARY"
+  cleanup:
+    if: github.event.action == 'closed'
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - name: Delete render branch
+        run: git push origin --delete preview-render/pr-${{ github.event.pull_request.number }} || true
