@@ -14,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 erpmap = "erpmap.cli:main"
+erpmap-watch = "erpmap.watch:main"
 erp-fetch = "erpmap.pipeline.fetch:main"
 erp-join = "erpmap.pipeline.join:main"
 erp-curate = "erpmap.pipeline.curate:main"
