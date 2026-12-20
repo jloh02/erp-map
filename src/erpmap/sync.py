@@ -924,7 +924,7 @@ WRITE_JS = r"""
   const WIRE = __WIRE__, MID = __MAP_ID__, TARGET = __TARGET__;
   const EXPECT_TARGET = __EXPECT_TARGET__, EXPECT_PROTECTED = __EXPECT_PROTECTED__;
   const EXPECT_NAMES = __EXPECT_NAMES__, EXPECT_INVENTORY = __EXPECT_INVENTORY__;
-  const EXPECT_ATTRS = __EXPECT_ATTRS__;
+  const EXPECT_ATTRS = __EXPECT_ATTRS__, EXPECT_PRE_COUNTS = __EXPECT_PRE_COUNTS__;
   const EXPECT_ICONS = __EXPECT_ICONS__, EXPECT_MARKER_IDS = __EXPECT_MARKER_IDS__;
   let resp;
   try {
@@ -1077,6 +1077,15 @@ WRITE_JS = r"""
       });
     }
   }
+  for (const lid of Object.keys(EXPECT_PRE_COUNTS || {})) {
+    const cl = layers.find((l) => l[0] === lid);
+    if (!cl) return JSON.stringify({ aborted: "pre-count layer missing: " + lid });
+    const cc = slotCount(cl);
+    if (cc === null) return JSON.stringify({ aborted: "pre-count marker slot (17) is not a list: " + lid });
+    if (cc !== EXPECT_PRE_COUNTS[lid]) {
+      return JSON.stringify({ aborted: "pre-count drifted: " + lid + " " + cc + " != " + EXPECT_PRE_COUNTS[lid] });
+    }
+  }
   const body = "f.req=" + encodeURIComponent(JSON.stringify(WIRE)) + "&at=" + encodeURIComponent(token);
   const r = await fetch("/maps/d/u/0/mutate?cid=mp&rt=j", {
     method: "POST",
@@ -1196,6 +1205,7 @@ class BrowserTransport:
         expect_marker_ids: list | None = None,
         post_names: dict | None = None,
         post_inventory: list | None = None,
+        expect_pre_counts: dict | None = None,
     ) -> dict:
         js = self._fill(
             WRITE_JS,
@@ -1209,6 +1219,7 @@ class BrowserTransport:
             expect_attrs=expect_attrs,
             expect_icons=expect_icons,
             expect_marker_ids=expect_marker_ids,
+            expect_pre_counts=expect_pre_counts,
         )
         delay = WRITE_RETRY_BASE_DELAY
         for attempt in range(WRITE_MAX_RETRIES + 1):
@@ -1245,6 +1256,7 @@ class BrowserTransport:
                         expect_names,
                         post_inventory,
                         post_names,
+                        expect_pre_counts,
                     )
                 if state is True:
                     return {"aborted": None, "httpStatus": 200, "bytes": 0, "body": "", "reconciled": True}
@@ -1272,6 +1284,7 @@ class BrowserTransport:
         pre_names: dict | None = None,
         post_inventory: list | None = None,
         post_names: dict | None = None,
+        pre_counts: dict | None = None,
     ):
         try:
             after = self.read_model(target_layer)
@@ -1298,6 +1311,11 @@ class BrowserTransport:
                 layer = after.layers.get(layer_id)
                 if layer is None or layer.get("name") != name:
                     return None
+        if not state and pre_counts is not None:
+            for layer_id, count in pre_counts.items():
+                layer = after.layers.get(layer_id)
+                if layer is None or layer.get("marker_count") != count:
+                    return None
         return bool(state)
 
     def write_layer(
@@ -1309,6 +1327,7 @@ class BrowserTransport:
         expect_inventory: list | None = None,
         post_names: dict | None = None,
         post_inventory: list | None = None,
+        expect_pre_counts: dict | None = None,
     ) -> dict:
         return self.write(
             wire,
@@ -1320,6 +1339,7 @@ class BrowserTransport:
             expect_inventory=expect_inventory,
             post_names=post_names,
             post_inventory=post_inventory,
+            expect_pre_counts=expect_pre_counts,
         )
 
     def export(self) -> dict:
@@ -1540,6 +1560,7 @@ def retire_base(
         expect_inventory=sorted(model.layers),
         post_inventory=sorted(set(model.layers) - {base_id}),
         post_names={lid: layer.get("name") for lid, layer in model.layers.items() if lid != base_id},
+        expect_pre_counts={base_id: model.layers[base_id].get("marker_count")},
     )
     ok, detail = parse_mutate_ack(result.get("body", ""))
     if not ok and not result.get("reconciled"):
@@ -1652,6 +1673,7 @@ def delete_layers(transport: BrowserTransport, map_id: str, targets: list[str], 
             expect_inventory=sorted(current.layers),
             post_inventory=sorted(set(current.layers) - {layer_id}),
             post_names={lid: layer.get("name") for lid, layer in current.layers.items() if lid != layer_id},
+            expect_pre_counts={layer_id: current.layers[layer_id].get("marker_count")},
         )
         ok, detail = parse_mutate_ack(result.get("body", ""))
         if not ok and not result.get("reconciled"):

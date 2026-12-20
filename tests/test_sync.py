@@ -1325,6 +1325,7 @@ class _FakeTransport:
         expect_inventory=None,
         post_names=None,
         post_inventory=None,
+        expect_pre_counts=None,
     ):
         self.write_calls.append((wire, expect_protected, landed))
         self.write_meta.append(
@@ -1333,6 +1334,7 @@ class _FakeTransport:
                 "expect_inventory": expect_inventory,
                 "post_names": post_names,
                 "post_inventory": post_inventory,
+                "expect_pre_counts": expect_pre_counts,
             }
         )
         body = self.acks.pop(0) if self.acks else _ok_ack()
@@ -1358,6 +1360,25 @@ def _model(layers, proto=2):
         errors=[],
         layers={lid: {"name": nm, "marker_count": mc} for lid, nm, mc in layers},
     )
+
+
+def _raw_transport(side_effect):
+    t = BrowserTransport.__new__(BrowserTransport)
+    t.map_id = "m"
+    t.timeout = 1
+    t._run = mock.Mock(side_effect=side_effect)
+    return t
+
+
+def _layer_read(layers):
+    return {
+        "httpStatus": 200,
+        "tokenPresent": True,
+        "mapIdOk": True,
+        "proto": 2,
+        "errors": [],
+        "layers": layers,
+    }
 
 
 class LayerEnsureRetireTests(unittest.TestCase):
@@ -1487,6 +1508,25 @@ class LayerEnsureRetireTests(unittest.TestCase):
         with self.assertRaises(SyncError) as ctx:
             retire_base(transport, self.MID, apply=True)
         self.assertIn("renamed", str(ctx.exception))
+
+    def test_retire_stops_when_base_count_changed(self):
+        layers = [
+            {"id": "BASE", "name": "All ERP gantries | preview", "marker_count": 55},
+        ]
+        layers.extend({"id": f"L-{key}", "name": layer_name(key), "marker_count": 7} for key in vehicle_class_names())
+        initial = _layer_read(layers)
+        grown = _layer_read([{**layer, "marker_count": 56} if layer["id"] == "BASE" else layer for layer in layers])
+        t = _raw_transport(
+            [
+                initial,
+                {"aborted": None, "httpStatus": 429},
+                grown,
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError) as ctx:
+            retire_base(t, self.MID, apply=True)
+        self.assertIn("could not confirm", str(ctx.exception))
+        self.assertEqual(t._run.call_count, 3)
 
     def test_retire_absent_is_a_noop(self):
         transport = _FakeTransport([_model([("L1", "x", 0)])])
@@ -2126,32 +2166,15 @@ class DeleteLayersTests(unittest.TestCase):
             delete_layers(transport, self.MID, ["Test"], apply=True)
         self.assertIn("inventory", str(ctx.exception))
 
-    def _raw_transport(self, side_effect):
-        t = BrowserTransport.__new__(BrowserTransport)
-        t.map_id = "m"
-        t.timeout = 1
-        t._run = mock.Mock(side_effect=side_effect)
-        return t
-
-    def _layer_read(self, layers):
-        return {
-            "httpStatus": 200,
-            "tokenPresent": True,
-            "mapIdOk": True,
-            "proto": 2,
-            "errors": [],
-            "layers": layers,
-        }
-
     def test_delete_layers_retries_unlanded_429(self):
-        initial = self._layer_read(
+        initial = _layer_read(
             [
                 {"id": "T1", "name": "Test", "marker_count": 3},
                 {"id": "B", "name": "base", "marker_count": 5},
             ]
         )
-        after = self._layer_read([{"id": "B", "name": "base", "marker_count": 5}])
-        t = self._raw_transport(
+        after = _layer_read([{"id": "B", "name": "base", "marker_count": 5}])
+        t = _raw_transport(
             [
                 initial,
                 initial,
@@ -2169,24 +2192,50 @@ class DeleteLayersTests(unittest.TestCase):
         sleep.assert_called_once()
 
     def test_delete_layers_stops_on_renamed_retained_layer(self):
-        initial = self._layer_read(
+        initial = _layer_read(
             [
                 {"id": "T1", "name": "Test", "marker_count": 3},
                 {"id": "B", "name": "base", "marker_count": 5},
             ]
         )
-        renamed = self._layer_read(
+        renamed = _layer_read(
             [
                 {"id": "T1", "name": "Test", "marker_count": 3},
                 {"id": "B", "name": "renamed", "marker_count": 5},
             ]
         )
-        t = self._raw_transport(
+        t = _raw_transport(
             [
                 initial,
                 initial,
                 {"aborted": None, "httpStatus": 429},
                 renamed,
+            ]
+        )
+        with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError) as ctx:
+            delete_layers(t, self.MID, ["Test"], apply=True)
+        self.assertIn("could not confirm", str(ctx.exception))
+        self.assertEqual(t._run.call_count, 4)
+
+    def test_delete_layers_stops_when_target_count_changed(self):
+        initial = _layer_read(
+            [
+                {"id": "T1", "name": "Test", "marker_count": 3},
+                {"id": "B", "name": "base", "marker_count": 5},
+            ]
+        )
+        grown = _layer_read(
+            [
+                {"id": "T1", "name": "Test", "marker_count": 4},
+                {"id": "B", "name": "base", "marker_count": 5},
+            ]
+        )
+        t = _raw_transport(
+            [
+                initial,
+                initial,
+                {"aborted": None, "httpStatus": 429},
+                grown,
             ]
         )
         with mock.patch("erpmap.sync.time.sleep"), self.assertRaises(SyncError) as ctx:
@@ -2642,6 +2691,7 @@ class EnsureAdoptTests(unittest.TestCase):
                 expect_inventory=None,
                 post_names=None,
                 post_inventory=None,
+                expect_pre_counts=None,
             ):
                 self.write_calls.append((wire, expect_protected, landed))
                 return {"aborted": None, "httpStatus": 200, "bytes": 0, "body": "", "reconciled": True}
@@ -2666,6 +2716,7 @@ class EnsureAdoptTests(unittest.TestCase):
                 expect_inventory=None,
                 post_names=None,
                 post_inventory=None,
+                expect_pre_counts=None,
             ):
                 self.write_calls.append((wire, expect_protected, landed))
                 if len(self.write_calls) == 1:
@@ -2695,6 +2746,7 @@ class GateParameterTests(unittest.TestCase):
         self.assertEqual(meta["expect_inventory"], sorted(lid for lid, _, _ in layers))
         self.assertEqual(meta["post_inventory"], sorted(lid for lid, _, _ in layers if lid != "BASE"))
         self.assertEqual(meta["post_names"], {lid: nm for lid, nm, _ in layers if lid != "BASE"})
+        self.assertEqual(meta["expect_pre_counts"], {"BASE": 55})
 
     def test_delete_pins_target_name_and_inventory(self):
         initial = _model([("T1", "Test", 3), ("B", "base", 5)])
@@ -2706,6 +2758,7 @@ class GateParameterTests(unittest.TestCase):
         self.assertEqual(meta["expect_inventory"], ["B", "T1"])
         self.assertEqual(meta["post_inventory"], ["B"])
         self.assertEqual(meta["post_names"], {"B": "base"})
+        self.assertEqual(meta["expect_pre_counts"], {"T1": 3})
 
 
 class EmbeddedJsGuardTests(unittest.TestCase):
@@ -2740,6 +2793,11 @@ class EmbeddedJsGuardTests(unittest.TestCase):
         self.assertIn("pinned icon drifted", WRITE_JS)
         self.assertIn("EXPECT_MARKER_IDS", WRITE_JS)
         self.assertIn("target marker id set drifted", WRITE_JS)
+
+    def test_write_js_pins_pre_counts(self):
+        self.assertIn("EXPECT_PRE_COUNTS", WRITE_JS)
+        self.assertIn("pre-count drifted", WRITE_JS)
+        self.assertIn("pre-count layer missing", WRITE_JS)
 
 
 class BatchLandedTests(unittest.TestCase):
