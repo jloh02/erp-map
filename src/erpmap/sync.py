@@ -978,13 +978,15 @@ WRITE_JS = r"""
     for (const fid of Object.keys(EXPECT_ICONS || {})) {
       const want = EXPECT_ICONS[fid];
       const entry = entries.find((e) => Array.isArray(e) && e[0] === fid);
-      const t = entry ? entry[1] || [] : [];
+      const raw = entry ? entry[1] || [] : [];
       let haveSha = null;
-      if (typeof t[9] === "string" && t[9].length > 0) {
-        haveSha = hexOf(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t[9])));
+      let haveAnchor = null;
+      let haveScale = null;
+      if (typeof raw[9] === "string" && raw[9].length > 0) {
+        haveSha = hexOf(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw[9])));
+        haveAnchor = raw[10] === undefined ? null : raw[10];
+        haveScale = raw[11] === undefined ? null : raw[11];
       }
-      const haveAnchor = t[10] === undefined ? null : t[10];
-      const haveScale = t[11] === undefined ? null : t[11];
       const wantAnchor = want.anchor === undefined ? null : want.anchor;
       const wantScale = want.scale === undefined ? null : want.scale;
       if (
@@ -996,6 +998,12 @@ WRITE_JS = r"""
       }
     }
     return null;
+  };
+  const markerIdsHold = (tl) => {
+    const haveIds = (tl[17] || []).map((m) => (Array.isArray(m) ? m[0] : undefined));
+    const wantIds = (EXPECT_MARKER_IDS || []).slice().sort();
+    const haveSorted = haveIds.slice().sort();
+    return haveIds.length === wantIds.length && !haveSorted.some((id, i) => id !== wantIds[i]);
   };
   if (TARGET != null) {
     const tl = layers.find((l) => l[0] === TARGET);
@@ -1014,13 +1022,8 @@ WRITE_JS = r"""
       const iconErr = await iconPinsHold(tl);
       if (iconErr) return JSON.stringify({ aborted: iconErr });
     }
-    if (EXPECT_MARKER_IDS != null) {
-      const haveIds = (tl[17] || []).map((m) => (Array.isArray(m) ? m[0] : undefined));
-      const wantIds = EXPECT_MARKER_IDS.slice().sort();
-      const haveSorted = haveIds.slice().sort();
-      if (haveIds.length !== wantIds.length || haveSorted.some((id, i) => id !== wantIds[i])) {
-        return JSON.stringify({ aborted: "target marker id set drifted" });
-      }
+    if (EXPECT_MARKER_IDS != null && !markerIdsHold(tl)) {
+      return JSON.stringify({ aborted: "target marker id set drifted" });
     }
   }
   for (const pid of Object.keys(EXPECT_PROTECTED)) {
@@ -1756,6 +1759,7 @@ def run_apply(args, transport: BrowserTransport, features: list[Feature]) -> int
         if problems:
             return 1
         print(f"batch {index}: readback ok (target {after.target(args.layer)['marker_count']} markers)")
+        pre_icons = (after.target(args.layer) or {}).get("icons", {})
 
     post_export = transport.export()
     pre_names, post_names = set(pre_export["names"]), set(post_export["names"])
