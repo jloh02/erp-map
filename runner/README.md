@@ -17,7 +17,7 @@ Host and network:
 
 - Remote access goes through a cloudflared tunnel (outbound-only; no inbound firewall holes): route only the noVNC hostname, and put Cloudflare Access in front of it (policy: your emails, one-time PIN or IdP). noVNC's web UI is unauthenticated and the VNC password behind it is weak (obfuscated, 8-byte limit), so Access is the real gate.
 - Never route CDP (9222) through the tunnel: it has no auth, and a leaked CDP route is full session compromise. Reach CDP only from the box itself (SSH tunnel for debugging, keys only).
-- The tunnel credentials JSON under /etc/cloudflared/ is a secret on the box: it grants edge access to whatever is routed. Run cloudflared as a systemd service.
+- The tunnel runs on the box's own cloudflared (already installed) as a systemd service, authenticated by `TUNNEL_TOKEN` in `.env` via `EnvironmentFile` — a second secret, handled exactly like `VNC_PASSWORD`. Create the tunnel in the Cloudflare Zero Trust dashboard, paste the token into `.env`, and set its public hostname to `erp.jloh02.dev` → `http://127.0.0.1:6080` (the compose publish is host loopback; from the host, that is the browser). The token grants edge access to whatever is routed; protect it accordingly.
 - Cloud security group and host firewall: deny inbound 6080 and 9222; allow SSH only (keys only, no passwords; restrict source addresses where practical). With an outbound-only tunnel no inbound holes are needed at all.
 - Verify externally that nothing listens publicly and that loopback binds are what they appear (`ss -ltn` plus an external probe).
 - Docker daemon access equals root on the box; restrict it to trusted operators.
@@ -26,13 +26,41 @@ Host and network:
 
 ```sh
 cd runner
-(umask 077; read -rs VNC_PW; printf 'VNC_PASSWORD=%s\n' "$VNC_PW" > .env)
+(umask 077; read -rs VNC_PW; read -rs CF_TOKEN; printf 'VNC_PASSWORD=%s\nTUNNEL_TOKEN=%s\n' "$VNC_PW" "$CF_TOKEN" > .env; unset VNC_PW CF_TOKEN)
 docker compose up -d --build
 ```
 
 noVNC is reached through your cloudflared hostname (behind Cloudflare Access); for CDP debugging only, `ssh -L 9222:localhost:9222 <vps>` (keys only). `.env` stays mode 600 and out of git (`.gitignore` covers `.env`); the entrypoint unsets `VNC_PASSWORD` after provisioning. Open the noVNC hostname and sign in once as ERP Map SG in the Chromium window; the profile persists in the `erp-profile` volume across restarts. The VNC password is stored by x11vnc as an obfuscated credential with an 8-byte limit — it is not a modern hash; Cloudflare Access plus SSH is the real authentication boundary. Changing `.env` does not rotate `/config/vncpasswd`: rotate by running `x11vnc -storepasswd` inside the container, or deleting the file and restarting.
 
 Inside the container, `/config` and the profile are 0700, `vncpasswd` 0600, and Chromium runs as the unprivileged `erp` user with its sandbox (never `--no-sandbox`).
+
+## Host tunnel (systemd)
+
+The box's cloudflared runs as a systemd service reading the token from `.env`. Install it once with sudo (the unit is operator-local and never committed: it embeds home-directory paths, which the privacy rules keep out of tracked files):
+
+```sh
+sudo tee /etc/systemd/system/erp-tunnel.service > /dev/null <<'UNIT'
+[Unit]
+Description=Cloudflare Tunnel for the ERP runner box
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=<box-user>
+WorkingDirectory=<repo>/runner
+EnvironmentFile=<repo>/runner/.env
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl daemon-reload
+sudo systemctl enable --now erp-tunnel
+```
+
+Replace `<box-user>` and `<repo>` with the VPS user and the repo checkout directory. Verify: `journalctl -u erp-tunnel -n 20` shows the tunnel registering, and an external probe of `https://erp.jloh02.dev` returns the Cloudflare Access challenge — not the noVNC UI.
 
 ## Verify session reuse (the gating experiment)
 
