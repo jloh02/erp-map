@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1100" viewBox="0 0 800 1100" font-family="Helvetica, Arial, sans-serif">
+  <title>All ERP gantries | [ERP] badge preview (rates 2026-11-23)</title>
+  <desc>All-ERP product preview: every ERP gantry the verified data can place, shown as the [ERP] badge (blue-and-white badge, upright ERP label, white arrow along the assumed travel direction). Placed: 55 of 78 rates-spine gantries with verified geometry (rates effective 2026-11-23). Not placed (no verified geometry): 23 spine ids (23 unmatched/ambiguous per the join rules, 0 crosswalk-matched without attached geometry). They are reported in the gap report, never guessed onto the map. Icon bearings are an unverified preview default: travel assumed perpendicular to the transverse gantry line; see each placemark description. Geometry reproduced from the LTA DataMall static 'ERP Gantry' dataset (line geometry, SVY21, September 2026) and the data.gov.sg 'LTA Gantry (GEOJSON)' mirror. Public data, free for third-party use under LTA's DataMall Terms of Use; re-use attributed to LTA. Gantry placement is deterministic from the pinned inputs; the spine (rates) expires with the gantries on 1 Jan 2027 (ERP 2 / GNSS).</desc>
+  <rect width="800" height="1100" fill="#ffffff"/>
+  <text x="70" y="44" font-size="20" font-weight="600" fill="#202124">All ERP gantries | [ERP] badge preview (rates 2026-11-23)</text>
+    <circle cx="408.83" cy="594.90" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="444.42" cy="606.18" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="319.90" cy="883.12" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="289.19" cy="591.41" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="329.02" cy="988.85" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="343.67" cy="991.19" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="336.10" cy="995.65" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="404.20" cy="581.92" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="412.88" cy="606.35" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="326.24" cy="611.71" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="273.68" cy="530.68" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="275.98" cy="549.24" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="317.32" cy="607.92" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="419.97" cy="630.80" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="431.44" cy="659.34" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="447.07" cy="656.14" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="327.43" cy="769.86" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="333.92" cy="779.20" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="336.64" cy="592.49" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="329.71" cy="577.09" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="341.39" cy="704.35" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="332.06" cy="746.35" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="343.67" cy="766.08" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="339.62" cy="634.39" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="304.77" cy="517.47" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="376.17" cy="971.63" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="442.17" cy="834.16" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="493.62" cy="215.86" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="385.20" cy="332.34" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="70.00" cy="794.69" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="202.77" cy="152.05" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="251.14" cy="197.08" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="302.23" cy="70.00" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="481.91" cy="202.31" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="224.23" cy="285.24" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="233.81" cy="291.70" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="493.05" cy="217.31" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="364.23" cy="629.69" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="364.64" cy="619.27" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="355.03" cy="633.97" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="507.01" cy="279.92" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="500.85" cy="306.13" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="494.23" cy="400.96" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="361.96" cy="755.98" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="362.61" cy="757.88" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="369.80" cy="768.41" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="396.38" cy="806.12" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="397.53" cy="806.16" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="730.00" cy="183.05" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="443.89" cy="115.92" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="521.65" cy="690.35" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="473.67" cy="966.57" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="414.03" cy="1030.00" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="466.42" cy="971.51" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="413.10" cy="1024.18" r="4" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+  <text x="70" y="1072" font-size="12" fill="#5f6368">Rendered offline by erpmap.preview from preview-bundle/all-erp-preview.kml - schematic lat/lon scaling, north up, no map data.</text>
+</svg>
