@@ -181,6 +181,56 @@ class RenderOptionTests(unittest.TestCase):
             self.assertIn("erp-full-map.svg", [entry["path"] for entry in manifest["files"]])
 
 
+class BasemapAssetTests(unittest.TestCase):
+    def test_committed_basemap_is_well_formed(self):
+        asset_path = paths.REPO_ROOT / "assets" / "preview" / "sg-basemap.geojson"
+        asset = json.loads(asset_path.read_text(encoding="utf-8"))
+        self.assertEqual(asset["type"], "FeatureCollection")
+        self.assertEqual(asset["properties"]["license"], "Natural Earth, public domain")
+        min_lon, min_lat, max_lon, max_lat = asset["properties"]["clip_bbox"]
+        self.assertEqual(len(asset["features"]), 1)
+        for feature in asset["features"]:
+            self.assertEqual(feature["geometry"]["type"], "MultiPolygon")
+            for polygon in feature["geometry"]["coordinates"]:
+                for ring in polygon:
+                    self.assertGreaterEqual(len(ring), 4)
+                    self.assertEqual(ring[0], ring[-1])
+                    for lon, lat in ring:
+                        self.assertGreaterEqual(lon, min_lon)
+                        self.assertLessEqual(lon, max_lon)
+                        self.assertGreaterEqual(lat, min_lat)
+                        self.assertLessEqual(lat, max_lat)
+
+    def test_committed_examples_render_with_basemap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bundle"
+            preview.main(["--out", str(out)])
+            for name in (preview.SVG_NAME, "erp-full-map.svg"):
+                svg = (out / name).read_text(encoding="utf-8")
+                with self.subTest(svg=name):
+                    self.assertIn(preview.WATER_FILL, svg)
+                    self.assertIn("<path", svg)
+                    self.assertIn("Natural Earth basemap", svg)
+
+    def test_bounds_outside_clip_render_without_basemap(self):
+        kml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
+            "<Placemark><name>offmap</name><Point><coordinates>0,0,0</coordinates></Point></Placemark>"
+            "</Document></kml>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kml_path = root / "offmap.kml"
+            kml_path.write_text(kml, encoding="utf-8")
+            preview.build_bundle(root, kml_path)
+            svg = (root / preview.SVG_NAME).read_text(encoding="utf-8")
+            self.assertNotIn(preview.WATER_FILL, svg)
+            self.assertNotIn("Natural Earth", svg)
+            expected = f'<rect width="{preview.CANVAS_WIDTH}" height="{preview.CANVAS_HEIGHT}" fill="#ffffff"/>'
+            self.assertIn(expected, svg)
+
+
 class AllErpBundleTests(unittest.TestCase):
     def test_full_map_renders_without_labels_and_reports_stale_status(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -66,6 +66,11 @@ silenced in a file, use `[tool.ruff.lint.per-file-ignores]` in
   generator (`generate-erp-icons`), rerun it, and let the test suite prove
   the new bytes are still deterministic. Never edit `assets/erp-icons/`
   PNGs by hand.
+- **The preview basemap is generated, pinned, and verified.**
+  `assets/preview/sg-basemap.geojson` is produced by
+  `scripts/clip_basemap.py` from a Natural Earth release whose SHA-256 is
+  recorded in the asset's own properties; regenerate it by rerunning the
+  tool against the same pinned source. Never hand-edit the clip.
 - **Period datasets are versioned by date, not edited in place.** A new
   revision of LTA data is a new dated file plus updated pins; the old file
   stays as history. The current spine expires with the gantries on 1 Jan
