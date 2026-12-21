@@ -25,6 +25,11 @@ DEFAULT_POINT_FILL = "#1967d2"
 LABEL_FILL = "#202124"
 LABEL_HALO = "#ffffff"
 
+BASEMAP_PATH = REPO_ROOT / "assets" / "preview" / "sg-basemap.geojson"
+WATER_FILL = "#aad3df"
+LAND_FILL = "#f2efe9"
+LAND_STROKE = "#9f9b8e"
+
 SVG_NAME = "directional-gantry.svg"
 REPORT_NAME = "kml-validation-report.json"
 CONTACT_SHEET_NAME = "contact-sheet.png"
@@ -262,10 +267,59 @@ def _anchor_for(x, y):
     return x + 10, y - 8, "start"
 
 
+def _load_basemap():
+    if not BASEMAP_PATH.is_file():
+        raise FileNotFoundError(f"basemap asset not found: {BASEMAP_PATH} - run scripts/clip_basemap.py")
+    asset = json.loads(BASEMAP_PATH.read_text(encoding="utf-8"))
+    clip_bbox = [float(value) for value in asset["properties"]["clip_bbox"]]
+    rings = []
+    for feature in asset.get("features", []):
+        geometry = feature.get("geometry") or {}
+        if geometry.get("type") != "MultiPolygon":
+            continue
+        for polygon in geometry.get("coordinates") or []:
+            for ring in polygon:
+                if len(ring) >= 4:
+                    rings.append([(float(point[0]), float(point[1])) for point in ring])
+    return clip_bbox, rings
+
+
+def _basemap_intersects(bounds, clip_bbox):
+    if bounds is None:
+        return False
+    min_lon, min_lat, max_lon, max_lat = clip_bbox
+    return not (
+        bounds["max_lon"] < min_lon
+        or bounds["min_lon"] > max_lon
+        or bounds["max_lat"] < min_lat
+        or bounds["min_lat"] > max_lat
+    )
+
+
+def _basemap_layer(rings, project):
+    subpaths = []
+    for ring in rings:
+        commands = "L".join(f"{x:.2f},{y:.2f}" for x, y in (project(lon, lat) for lon, lat in ring))
+        subpaths.append("M" + commands + "Z")
+    return (
+        f'  <path d="{" ".join(subpaths)}" fill="{LAND_FILL}" stroke="{LAND_STROKE}" '
+        f'stroke-width="1" fill-rule="evenodd"/>'
+    )
+
+
 def render_svg(
-    document_name, document_description, styles, placemarks, bounds, source_rel, labels=True, point_radius=7.0
+    document_name,
+    document_description,
+    styles,
+    placemarks,
+    bounds,
+    source_rel,
+    labels=True,
+    point_radius=7.0,
+    basemap=None,
 ):
     project = _projection(bounds)
+    background = WATER_FILL if basemap else "#ffffff"
     parts = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         (
@@ -276,12 +330,14 @@ def render_svg(
         ),
         f"  <title>{escape(document_name)}</title>",
         f"  <desc>{escape(document_description)}</desc>",
-        f'  <rect width="{CANVAS_WIDTH}" height="{CANVAS_HEIGHT}" fill="#ffffff"/>',
-        (
-            f'  <text x="{PADDING}" y="44" font-size="20" font-weight="600" '
-            f'fill="{LABEL_FILL}">{escape(document_name)}</text>'
-        ),
+        f'  <rect width="{CANVAS_WIDTH}" height="{CANVAS_HEIGHT}" fill="{background}"/>',
     ]
+    if basemap:
+        parts.append(_basemap_layer(basemap, project))
+    parts.append(
+        f'  <text x="{PADDING}" y="44" font-size="20" font-weight="600" '
+        f'fill="{LABEL_FILL}">{escape(document_name)}</text>'
+    )
 
     for placemark in placemarks:
         geometry = placemark["geometry"]
@@ -336,10 +392,11 @@ def render_svg(
                 f'stroke-linejoin="round">{escape(placemark["name"])}</text>'
             )
 
+    credit = "Natural Earth basemap (public domain), " if basemap else ""
     parts.append(
         f'  <text x="{PADDING}" y="{CANVAS_HEIGHT - 28}" font-size="12" fill="{DEFAULT_STROKE}">'
-        f"Rendered offline by erpmap.preview from {escape(source_rel)} - schematic"
-        " lat/lon scaling, north up, no map data.</text>"
+        f"Rendered offline by erpmap.preview from {escape(source_rel)} - {credit}"
+        "schematic lat/lon scaling, north up.</text>"
     )
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
@@ -378,6 +435,8 @@ def build_bundle(
             raise FileNotFoundError(f"icon contact sheet not found: {contact_sheet} - run generate-erp-icons first")
 
     report = build_report(kml_rel, styles, placemarks)
+    clip_bbox, basemap_rings = _load_basemap()
+    basemap = basemap_rings if _basemap_intersects(report["bounds"], clip_bbox) else None
     svg = render_svg(
         document_name,
         document_description,
@@ -387,6 +446,7 @@ def build_bundle(
         source_rel=kml_rel,
         labels=labels,
         point_radius=point_radius,
+        basemap=basemap,
     )
     (out_dir / svg_name).write_text(svg, encoding="utf-8")
     (out_dir / report_name).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
