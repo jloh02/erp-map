@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1100" viewBox="0 0 800 1100" font-family="Helvetica, Arial, sans-serif">
+  <title>DEMO only | Directional ERP markings</title>
+  <desc>Fictional roads, coordinates and schedule. No actual ERP charging location is represented.</desc>
+  <rect width="800" height="1100" fill="#ffffff"/>
+  <text x="70" y="44" font-size="20" font-weight="600" fill="#202124">DEMO only | Directional ERP markings</text>
+    <polyline fill="none" stroke="#c0c0c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="427.50,1030.00 427.50,70.00"/>
+    <text x="417.50" y="542.00" font-size="13" text-anchor="end" fill="#202124" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">DEMO context | Northbound west edge</text>
+    <polyline fill="none" stroke="#c0c0c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="592.50,1030.00 592.50,70.00"/>
+    <text x="582.50" y="542.00" font-size="13" text-anchor="end" fill="#202124" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">DEMO context | Northbound east edge</text>
+    <polyline fill="none" stroke="#c0c0c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="730.00,1030.00 730.00,70.00"/>
+    <text x="720.00" y="542.00" font-size="13" text-anchor="end" fill="#202124" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">DEMO context | Southbound centreline</text>
+    <polyline fill="none" stroke="#c0c0c0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="427.50,824.29 290.00,710.00 290.00,481.43 70.00,298.57"/>
+    <text x="279.38" y="570.57" font-size="13" text-anchor="start" fill="#202124" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">DEMO context | Bypass slip lane centreline</text>
+    <polyline fill="none" stroke="#5714ad" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" points="427.50,550.00 592.50,550.00"/>
+    <text x="500.00" y="542.00" font-size="13" text-anchor="end" fill="#202124" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">DEMO | Gate | Main road northbound</text>
+    <polyline fill="none" stroke="#933528" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="510.00,710.00 510.00,570.57"/>
+    <text x="500.00" y="632.29" font-size="13" text-anchor="end" fill="#202124" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">DEMO | Approach | Main road northbound</text>
+    <polyline fill="none" stroke="#933528" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="455.00,602.57 510.00,570.57 565.00,602.57"/>
+    <text x="500.00" y="583.90" font-size="13" text-anchor="end" fill="#202124" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">DEMO | Arrowhead | Main road northbound</text>
+    <circle cx="510.00" cy="915.71" r="7" fill="#1967d2" stroke="#ffffff" stroke-width="2"/>
+    <text x="500.00" y="907.71" font-size="13" text-anchor="end" fill="#202124" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">DEMO | Pin comparison | Main road northbound</text>
+    <polygon fill="#0060ef" fill-opacity="0.25" stroke="#0060ef" stroke-width="2" stroke-linejoin="round" points="427.50,225.43 592.50,225.43 592.50,143.14 427.50,143.14 427.50,225.43"/>
+    <text x="483.50" y="184.51" font-size="13" text-anchor="end" fill="#202124" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">DEMO | Area comparison | Main road northbound</text>
+  <text x="70" y="1072" font-size="12" fill="#5f6368">Rendered offline by erpmap.preview from examples/directional-gantry.kml - schematic lat/lon scaling, north up, no map data.</text>
+</svg>
